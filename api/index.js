@@ -5934,7 +5934,7 @@ function oq_view(q) {
       totalPrice: total, amountPaid: paid, balance: Math.round((total - paid) * 100) / 100,
       paymentStatus: q.sale.paymentStatus, paymentType: q.sale.paymentType, status: q.sale.status,
     },
-    messages: q.messages.map(m => ({ id: m.id, authorName: m.authorName, authorRole: m.authorRole, message: m.message, createdAt: m.createdAt })),
+    messages: q.messages.map(m => ({ id: m.id, authorId: m.authorId, authorName: m.authorName, authorRole: m.authorRole, message: m.message, createdAt: m.createdAt })),
     lastMessage: last ? { authorName: last.authorName, authorRole: last.authorRole, message: last.message, createdAt: last.createdAt } : null,
   };
 }
@@ -5949,14 +5949,26 @@ function oq_scope(user) {
   return null;
 }
 
+// The supervisor's own orders are hers to answer like any consultant's. Everyone else's she only
+// follows up, so the two are counted and listed apart: ?scope=mine or ?scope=team.
+const OQ_IS_SUPERVISOR = (user) => user.role === 'consultant' && !!user.isSupervisor;
+function oq_scopeFilter(user, requested) {
+  if (!OQ_IS_SUPERVISOR(user)) return {};
+  if (requested === 'mine') return { consultantId: user.consultantId };
+  if (requested === 'team') return { consultantId: { not: user.consultantId } };
+  return {};
+}
+
 function oq_message(body) {
   const text = sanitizeString(String(body?.message || '').trim(), OQ_MAX_MESSAGE);
   return text ? { text } : { error: 'Write a message' };
 }
 
-async function oq_author(prisma, user) {
+// role: 'admin' for the office, 'consultant' for the consultant the thread is addressed to, and
+// 'supervisor' for the sales supervisor writing on a colleague's thread.
+async function oq_author(prisma, user, role) {
   const u = await prisma.user.findFirst({ where: { id: user.id, companyId: user.companyId }, select: { name: true, username: true } });
-  return { authorId: user.id, authorName: u?.name || u?.username || 'Unknown', authorRole: OQ_IS_OFFICE(user) ? 'admin' : 'consultant' };
+  return { authorId: user.id, authorName: u?.name || u?.username || 'Unknown', authorRole: role || (OQ_IS_OFFICE(user) ? 'admin' : 'consultant') };
 }
 
 // How many threads wait on whoever is asking, for the menu badge and the dashboard alert.
@@ -5964,10 +5976,20 @@ app.get('/api/v1/order-queries/summary', authenticate, async (req, res) => {
   try {
     const scope = oq_scope(req.user);
     if (!scope) return res.status(403).json({ error: 'Not available for your role' });
-    const groups = await prisma.orderQuery.groupBy({ by: ['status'], where: { ...scope, status: { in: ['open', 'answered'] } }, _count: { _all: true } });
-    const count = (st) => groups.find(g => g.status === st)?._count._all || 0;
+    const tally = async (extra) => {
+      const groups = await prisma.orderQuery.groupBy({ by: ['status'], where: { ...scope, ...extra, status: { in: ['open', 'answered'] } }, _count: { _all: true } });
+      return (st) => groups.find(g => g.status === st)?._count._all || 0;
+    };
     const office = OQ_IS_OFFICE(req.user);
-    res.json({ waitingOnYou: office ? count('answered') : count('open'), waitingOnThem: office ? count('open') : count('answered') });
+    // A supervisor's own count is only her own orders: the badge and the dashboard alert mean
+    // "you have to answer these", which is never true of a colleague's question.
+    const count = await tally(oq_scopeFilter(req.user, 'mine'));
+    const body = { waitingOnYou: office ? count('answered') : count('open'), waitingOnThem: office ? count('open') : count('answered') };
+    if (OQ_IS_SUPERVISOR(req.user)) {
+      const team = await tally(oq_scopeFilter(req.user, 'team'));
+      body.team = { waitingOnConsultants: team('open'), waitingOnOffice: team('answered') };
+    }
+    res.json(body);
   } catch (err) { console.error(err); res.status(500).json({ error: 'Something went wrong' }); }
 });
 
@@ -5977,7 +5999,7 @@ app.get('/api/v1/order-queries', authenticate, async (req, res) => {
     const scope = oq_scope(req.user);
     if (!scope) return res.status(403).json({ error: 'Not available for your role' });
     const status = req.query.status || 'active';
-    const where = { ...scope };
+    const where = { ...scope, ...oq_scopeFilter(req.user, req.query.scope) };
     if (status === 'active') where.status = { in: ['open', 'answered'] };
     else if (['open', 'answered', 'closed'].includes(status)) where.status = status;
     if (req.query.saleId) where.saleId = String(req.query.saleId);
@@ -6023,10 +6045,13 @@ app.post('/api/v1/order-queries/:id/messages', authenticate, async (req, res) =>
     if (!existing) return res.status(404).json({ error: 'Query not found' });
     const office = OQ_IS_OFFICE(req.user);
     if (!office && existing.status === 'closed') return res.status(400).json({ error: 'This query has been closed' });
-    const author = await oq_author(prisma, req.user);
+    // The supervisor following up on a colleague's thread adds to it without taking the turn:
+    // it still waits on whoever it waited on, and her message is marked as the supervisor's.
+    const followUp = !office && existing.consultantId !== req.user.consultantId;
+    const author = await oq_author(prisma, req.user, followUp ? 'supervisor' : undefined);
     const query = await prisma.$transaction(async (tx) => {
       await tx.orderQueryMessage.create({ data: { queryId: existing.id, ...author, message: msg.text } });
-      await tx.orderQuery.update({ where: { id: existing.id }, data: { status: office ? 'open' : 'answered', closedAt: null } });
+      await tx.orderQuery.update({ where: { id: existing.id }, data: followUp ? { updatedAt: new Date() } : { status: office ? 'open' : 'answered', closedAt: null } });
       return tx.orderQuery.findUnique({ where: { id: existing.id }, include: OQ_INCLUDE });
     });
     res.json(oq_view(query));

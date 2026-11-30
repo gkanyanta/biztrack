@@ -257,7 +257,7 @@ export default function DailySalesReport() {
                         ) : o.latestNote ? (
                           <span className="flex items-center gap-1"><FiMessageSquare size={12} className="text-gray-400 shrink-0" /> {o.latestNote}{o.notesCount > 1 && <span className="text-gray-400"> (+{o.notesCount - 1})</span>}</span>
                         ) : <span className="text-gray-400">No notes</span>}
-                        {o.query ? (() => { const st = queryStatusLabel(o.query.status, isOffice, o.consultant?.name); return <span className={`inline-block mt-1 text-[11px] px-1.5 py-0.5 rounded-full border ${st.className}`}>{st.label}</span>; })()
+                        {o.query ? (() => { const st = queryStatusLabel(o.query.status, { isOffice, isMine: !o.consultant || o.consultant.id === user?.consultantId, consultantName: o.consultant?.name }); return <span className={`inline-block mt-1 text-[11px] px-1.5 py-0.5 rounded-full border ${st.className}`}>{st.label}</span>; })()
                           : isOffice && o.consultant && o.paymentStatus !== 'Paid' && (
                             <span className="inline-flex items-center gap-1 mt-1 text-[11px] text-blue-600 group-hover:underline"><FiHelpCircle size={11} /> Ask {o.consultant.name}</span>
                           )}

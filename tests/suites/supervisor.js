@@ -63,7 +63,22 @@ module.exports = {
     const q = await boss('POST', '/order-queries', { saleId: seed.annaOutId, message: 'Has the customer paid?' });
     eq('the office asks Anna about her order', q.status, 201);
     eq('the supervisor sees the thread', (await evelyn('GET', '/order-queries')).body.some(x => x.id === q.body.id), true);
-    eq('and can answer it', (await evelyn('POST', `/order-queries/${q.body.id}/messages`, { message: 'Paying on Friday' })).status, 200);
+    const own = await boss('POST', '/order-queries', { saleId: seed.evelynSaleId, message: 'Where is this one?' });
+    const qs = async (scope) => (await evelyn('GET', `/order-queries?scope=${scope}`)).body.map(x => x.id);
+    eq('her own order\'s query is listed as hers', [await qs('mine')], [[own.body.id]]);
+    eq('Anna\'s is listed as the team\'s', [await qs('team')], [[q.body.id]]);
+    const sum = (await evelyn('GET', '/order-queries/summary')).body;
+    eq('only her own counts as waiting on her; Anna\'s counts as the team\'s',
+       [sum.waitingOnYou, sum.team?.waitingOnConsultants, sum.team?.waitingOnOffice], [1, 1, 0]);
+    const nudge = await evelyn('POST', `/order-queries/${q.body.id}/messages`, { message: 'Anna, please call the customer today' });
+    eq('her follow-up on Anna\'s thread is marked as the supervisor\'s and leaves it waiting on Anna',
+       [nudge.status, nudge.body.messages.at(-1).authorRole, nudge.body.status], [200, 'supervisor', 'open']);
+    const answered = await anna('POST', `/order-queries/${q.body.id}/messages`, { message: 'Paying on Friday' });
+    eq('Anna\'s own answer still hands it to the office', [answered.body.status, answered.body.messages.at(-1).authorRole], ['answered', 'consultant']);
+    const mineReply = await evelyn('POST', `/order-queries/${own.body.id}/messages`, { message: 'Delivered, collecting tomorrow' });
+    eq('on her own order she answers as the consultant', [mineReply.body.status, mineReply.body.messages.at(-1).authorRole], ['answered', 'consultant']);
+    eq('the office\'s count is unchanged by the split', (await boss('GET', '/order-queries/summary')).body.waitingOnYou, 2);
+    eq('Anna gets no team view: asking for one still shows only her own', [(await anna('GET', '/order-queries?scope=team')).body.map(x => x.id), (await anna('GET', '/order-queries/summary')).body.team], [[q.body.id], undefined]);
 
     section('correcting a customer\'s details, logged');
     const fix = await evelyn('PUT', `/sales/${seed.annaPendingId}/details`, { customerPhone: '0977111222', deliveryAddress: 'Plot 5, Kabulonga' });
