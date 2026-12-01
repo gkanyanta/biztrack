@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { pdf } from '@react-pdf/renderer';
-import { getDailySalesReport, getConsultants, getSettings } from '../services/api';
+import { getDailySalesReport, getConsultants, getSettings, getTeam } from '../services/api';
 import { formatMoney } from '../utils/format';
 import { PaymentBadge } from '../components/StatusBadge';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -52,6 +52,11 @@ function shiftAnchor(period, anchor, dir) {
 export default function DailySalesReport() {
   const { user } = useAuth();
   const isConsultant = user?.role === 'consultant';
+  // The sales supervisor reads the report the way the office does: every consultant's orders,
+  // who made each sale, and a question to whoever owns an unpaid one. Payments on a colleague's
+  // order stay with them and the office.
+  const isSupervisor = isConsultant && !!user?.isSupervisor;
+  const seesTeam = !isConsultant || isSupervisor;
   const [period, setPeriod] = useState('day');
   const [anchor, setAnchor] = useState(todayStr());
   const [consultantId, setConsultantId] = useState('');
@@ -69,7 +74,7 @@ export default function DailySalesReport() {
 
   const loadReport = () => {
     setLoading(true);
-    getDailySalesReport({ from: range.from, to: range.to, consultantId: !isConsultant && consultantId ? consultantId : undefined })
+    getDailySalesReport({ from: range.from, to: range.to, consultantId: seesTeam && consultantId ? consultantId : undefined })
       .then(res => setReport(res.data))
       .finally(() => setLoading(false));
   };
@@ -77,7 +82,12 @@ export default function DailySalesReport() {
   useEffect(() => { loadReport(); }, [period, anchor, consultantId]);
   useEffect(() => {
     if (!isConsultant) getConsultants({ active: 'true' }).then(res => setConsultants(res.data.filter(c => !c.isStockLocation))).catch(() => {});
-  }, [isConsultant]);
+    // The consultant list itself is the office's; the team page gives her the names she needs.
+    else if (isSupervisor) getTeam().then(res => setConsultants(res.data.consultants)).catch(() => {});
+  }, [isConsultant, isSupervisor]);
+  // Somebody else's order, which the supervisor can ask about but not take payment on.
+  const isColleagues = (o) => isSupervisor && !!o.consultant && o.consultant.id !== user?.consultantId;
+  const canAsk = (o) => (isOffice && !!o.consultant) || isColleagues(o);
 
   const fileSlug = () => `Sales-Report-${range.from}${range.from !== range.to ? `_to_${range.to}` : ''}`;
 
@@ -165,7 +175,7 @@ export default function DailySalesReport() {
         )}
         <button onClick={() => setAnchor(todayStr())} className="px-2 py-1.5 text-xs text-blue-600 hover:text-blue-800">Today</button>
 
-        {!isConsultant && consultants.length > 0 && (
+        {seesTeam && consultants.length > 0 && (
           <select value={consultantId} onChange={e => setConsultantId(e.target.value)}
             className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm outline-none">
             <option value="">All Consultants</option>
@@ -212,7 +222,7 @@ export default function DailySalesReport() {
           {onlyOutstanding && (
             <div className="flex flex-wrap items-center gap-2 text-sm bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-red-800">
               Showing the {shown.length} unpaid and part-paid order{shown.length === 1 ? '' : 's'}, {formatMoney(summary.totalOutstanding)} still to collect.
-              {isOffice && ' Open an order to read its notes and ask the consultant what is happening.'}
+              {(isOffice || isSupervisor) && ' Open an order to read its notes and ask the consultant what is happening.'}
               <button onClick={() => setOnlyOutstanding(false)} className="ml-auto text-xs underline">Show all orders</button>
             </div>
           )}
@@ -224,7 +234,7 @@ export default function DailySalesReport() {
                   <th className="text-left p-3 font-medium text-gray-600">Order</th>
                   <th className="text-left p-3 font-medium text-gray-600">Customer</th>
                   <th className="text-left p-3 font-medium text-gray-600 hidden md:table-cell">Items</th>
-                  {(!isConsultant && !consultantId) && <th className="text-left p-3 font-medium text-gray-600 hidden lg:table-cell">Consultant</th>}
+                  {(seesTeam && !consultantId) && <th className="text-left p-3 font-medium text-gray-600 hidden lg:table-cell">Consultant</th>}
                   <th className="text-right p-3 font-medium text-gray-600">Total</th>
                   <th className="text-center p-3 font-medium text-gray-600">Payment</th>
                   <th className="text-left p-3 font-medium text-gray-600">Notes &amp; queries</th>
@@ -233,18 +243,26 @@ export default function DailySalesReport() {
               <tbody>
                 {shown.map(o => (
                   <tr key={o.id} className="border-b border-gray-50 hover:bg-gray-50">
-                    <td className="p-3 font-medium text-gray-800">{o.orderNumber}</td>
+                    <td className="p-3 font-medium text-gray-800">
+                      {o.orderNumber}
+                      {/* On a phone the consultant column is hidden, so say who sold it here. */}
+                      {seesTeam && !consultantId && <div className="lg:hidden text-[11px] font-normal text-gray-500">{o.consultant?.name || 'Office'}</div>}
+                    </td>
                     <td className="p-3 text-gray-700">{o.customerName}</td>
                     <td className="p-3 text-gray-600 hidden md:table-cell">{o.items.map(i => `${i.name} x${i.qty}`).join(', ')}</td>
-                    {(!isConsultant && !consultantId) && <td className="p-3 text-gray-600 hidden lg:table-cell">{o.consultant?.name || '-'}</td>}
+                    {(seesTeam && !consultantId) && <td className="p-3 text-gray-600 hidden lg:table-cell">{o.consultant?.name || '-'}</td>}
                     <td className="p-3 text-right font-medium text-gray-800">
                       {formatMoney(o.totalPrice)}
                       {o.paymentStatus !== 'Paid' && o.balance > 0 && <div className="text-xs font-normal text-red-600">{formatMoney(o.balance)} owed</div>}
                     </td>
                     <td className="p-3 text-center">
-                      <button onClick={() => setPaymentModalSale(o)} className="hover:opacity-75" title="Click to update payment status">
-                        <PaymentBadge status={o.paymentStatus} />
-                      </button>
+                      {isColleagues(o) ? (
+                        <span title={`Payments on ${o.consultant.name}'s order are recorded by them or the office`}><PaymentBadge status={o.paymentStatus} /></span>
+                      ) : (
+                        <button onClick={() => setPaymentModalSale(o)} className="hover:opacity-75" title="Click to update payment status">
+                          <PaymentBadge status={o.paymentStatus} />
+                        </button>
+                      )}
                     </td>
                     <td className="p-3 text-gray-600">
                       <button onClick={() => setThreadSaleId(o.id)} className="text-left w-full group" title="Read every note and query on this order">
@@ -258,7 +276,7 @@ export default function DailySalesReport() {
                           <span className="flex items-center gap-1"><FiMessageSquare size={12} className="text-gray-400 shrink-0" /> {o.latestNote}{o.notesCount > 1 && <span className="text-gray-400"> (+{o.notesCount - 1})</span>}</span>
                         ) : <span className="text-gray-400">No notes</span>}
                         {o.query ? (() => { const st = queryStatusLabel(o.query.status, { isOffice, isMine: !o.consultant || o.consultant.id === user?.consultantId, consultantName: o.consultant?.name }); return <span className={`inline-block mt-1 text-[11px] px-1.5 py-0.5 rounded-full border ${st.className}`}>{st.label}</span>; })()
-                          : isOffice && o.consultant && o.paymentStatus !== 'Paid' && (
+                          : canAsk(o) && o.paymentStatus !== 'Paid' && (
                             <span className="inline-flex items-center gap-1 mt-1 text-[11px] text-blue-600 group-hover:underline"><FiHelpCircle size={11} /> Ask {o.consultant.name}</span>
                           )}
                       </button>

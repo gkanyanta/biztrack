@@ -120,14 +120,17 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const prisma = req.app.locals.prisma;
-    if (!OQ_IS_OFFICE(req.user)) return res.status(403).json({ error: 'Only the office can raise a query' });
+    // The office asks, and so does the sales supervisor about a colleague's order.
+    const supervisor = OQ_IS_SUPERVISOR(req.user);
+    if (!OQ_IS_OFFICE(req.user) && !supervisor) return res.status(403).json({ error: 'Only the office or the sales supervisor can raise a query' });
     const companyId = req.user.companyId;
     const msg = oq_message(req.body);
     if (msg.error) return res.status(400).json({ error: msg.error });
     const sale = await prisma.sale.findFirst({ where: { id: String(req.body.saleId || ''), companyId }, select: { id: true, consultantId: true } });
     if (!sale) return res.status(404).json({ error: 'Order not found' });
     if (!sale.consultantId) return res.status(400).json({ error: 'This order has no consultant to ask' });
-    const author = await oq_author(prisma, req.user);
+    if (supervisor && sale.consultantId === req.user.consultantId) return res.status(400).json({ error: 'This is your own order' });
+    const author = await oq_author(prisma, req.user, supervisor ? 'supervisor' : undefined);
 
     const query = await prisma.$transaction(async (tx) => {
       const existing = await tx.orderQuery.findFirst({ where: { companyId, saleId: sale.id, status: { not: 'closed' } } });
@@ -170,9 +173,11 @@ router.post('/:id/messages', async (req, res) => {
 router.post('/:id/close', async (req, res) => {
   try {
     const prisma = req.app.locals.prisma;
-    if (!OQ_IS_OFFICE(req.user)) return res.status(403).json({ error: 'Only the office can close a query' });
+    // The supervisor closes queries on colleagues' orders, never one about her own.
+    const supervisor = OQ_IS_SUPERVISOR(req.user);
+    if (!OQ_IS_OFFICE(req.user) && !supervisor) return res.status(403).json({ error: 'Only the office or the sales supervisor can close a query' });
     const done = await prisma.orderQuery.updateMany({
-      where: { id: req.params.id, companyId: req.user.companyId, status: { not: 'closed' } },
+      where: { id: req.params.id, companyId: req.user.companyId, status: { not: 'closed' }, ...(supervisor && { consultantId: { not: req.user.consultantId } }) },
       data: { status: 'closed', closedAt: new Date() },
     });
     if (!done.count) return res.status(404).json({ error: 'No open query to close' });

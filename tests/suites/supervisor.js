@@ -78,6 +78,15 @@ module.exports = {
     const mineReply = await evelyn('POST', `/order-queries/${own.body.id}/messages`, { message: 'Delivered, collecting tomorrow' });
     eq('on her own order she answers as the consultant', [mineReply.body.status, mineReply.body.messages.at(-1).authorRole], ['answered', 'consultant']);
     eq('the office\'s count is unchanged by the split', (await boss('GET', '/order-queries/summary')).body.waitingOnYou, 2);
+    const asked = await evelyn('POST', '/order-queries', { saleId: seed.annaOwnStockId, message: 'Has this customer paid yet?' });
+    eq('she asks Anna about one of Anna\'s orders, as the supervisor', [asked.status, asked.body.status, asked.body.consultant.id, asked.body.messages[0].authorRole], [201, 'open', seed.annaId, 'supervisor']);
+    eq('Anna sees it waiting on her', (await anna('GET', '/order-queries?status=open')).body.some(x => x.id === asked.body.id), true);
+    eq('the office sees it too', (await boss('GET', '/order-queries?status=open')).body.some(x => x.id === asked.body.id), true);
+    eq('she cannot raise one about her own order', (await evelyn('POST', '/order-queries', { saleId: seed.evelynSaleId, message: 'x' })).status, 400);
+    eq('nor close a query about her own order', (await evelyn('POST', `/order-queries/${own.body.id}/close`)).status, 404);
+    eq('Anna cannot raise one', (await anna('POST', '/order-queries', { saleId: seed.evelynSaleId, message: 'x' })).status, 403);
+    eq('nor close one', (await anna('POST', `/order-queries/${asked.body.id}/close`)).status, 403);
+    eq('she closes the query she raised once it is settled', [(await evelyn('POST', `/order-queries/${asked.body.id}/close`)).body.status], ['closed']);
     eq('Anna gets no team view: asking for one still shows only her own', [(await anna('GET', '/order-queries?scope=team')).body.map(x => x.id), (await anna('GET', '/order-queries/summary')).body.team], [[q.body.id], undefined]);
 
     section('correcting a customer\'s details, logged');
@@ -110,35 +119,48 @@ module.exports = {
     eq('nor delete it', (await evelyn('DELETE', `/sales/${seed.annaOutId}`)).status, 403);
     eq('the order is as it was', (await prisma.sale.findUnique({ where: { id: seed.annaOutId } })).status, 'Delivered');
 
-    section('sending orders out on our riders');
+    section('dispatching on the office\'s behalf');
     const riders = await evelyn('GET', '/deliveries/riders');
     eq('she sees the active riders by name, not their papers',
        [riders.status, riders.body.map(r => r.name), JSON.stringify(riders.body).includes('LIC-SECRET') || JSON.stringify(riders.body).includes('111111')],
        [200, ['Moses'], false]);
     const waiting = await evelyn('GET', '/deliveries/unassigned');
-    eq('and the orders waiting for a rider', [waiting.status, waiting.body.some(s => s.id === seed.annaOwnStockId)], [200, true]);
-    eq('she cannot book a hired courier, which costs a fare', (await evelyn('POST', '/deliveries', { saleIds: [seed.annaOwnStockId], courier: 'yango', courierCost: 80 })).status, 403);
-    eq('nor use a rider who has stopped', (await evelyn('POST', '/deliveries', { saleIds: [seed.annaOwnStockId], riderId: seed.retiredRiderId })).status, 400);
+    eq('and the orders waiting to go out', [waiting.status, waiting.body.some(s => s.id === seed.annaOwnStockId)], [200, true]);
+    eq('not a rider who has stopped', (await evelyn('POST', '/deliveries', { saleIds: [seed.annaOwnStockId], riderId: seed.retiredRiderId })).status, 400);
     const sent = await evelyn('POST', '/deliveries', { saleIds: [seed.annaOwnStockId], riderId: seed.mosesId });
-    eq('she puts Anna\'s order on Moses', [sent.status, sent.body[0]?.rider?.name, 'courierCost' in (sent.body[0] || {})], [201, 'Moses', false]);
+    eq('she puts Anna\'s order on Moses', [sent.status, sent.body[0]?.rider?.name], [201, 'Moses']);
     const deliveryId = sent.body[0].id;
     const evelynUser = await prisma.user.findUnique({ where: { username: 'evelyn' } });
     eq('with her name on the assignment', (await prisma.delivery.findUnique({ where: { id: deliveryId } })).assignedById, evelynUser.id);
-    const onRoad = await evelyn('GET', '/deliveries?open=true');
-    eq('she sees what is out on the road, with no cost on it', [onRoad.status, onRoad.body.map(d => d.id), JSON.stringify(onRoad.body).includes('courierCost')], [200, [deliveryId], false]);
-    eq('but not the cash screens', [(await evelyn('GET', '/deliveries?unremitted=true')).status, (await evelyn('GET', '/deliveries?remitted=true')).status, (await evelyn('GET', '/deliveries')).status], [403, 403, 403]);
-    eq('she takes it off Moses', [(await evelyn('PUT', `/deliveries/${deliveryId}/rider`, { riderId: null })).status, (await prisma.delivery.findUnique({ where: { id: deliveryId } })).riderId], [200, null]);
-    eq('and gives it back', (await evelyn('PUT', `/deliveries/${deliveryId}/rider`, { riderId: seed.mosesId })).body.rider?.name, 'Moses');
-    eq('but cannot hand it to a hired courier', (await evelyn('PUT', `/deliveries/${deliveryId}/rider`, { courier: 'yango' })).status, 403);
+    eq('she sees what is out on the road, and the full list', [(await evelyn('GET', '/deliveries?open=true')).body.map(d => d.id), (await evelyn('GET', '/deliveries')).status], [[deliveryId], 200]);
+    eq('but not the cash screens', [(await evelyn('GET', '/deliveries?unremitted=true')).status, (await evelyn('GET', '/deliveries?remitted=true')).status], [403, 403]);
+    eq('she takes it off Moses and gives it back', [(await evelyn('PUT', `/deliveries/${deliveryId}/rider`, { riderId: null })).status, (await evelyn('PUT', `/deliveries/${deliveryId}/rider`, { riderId: seed.mosesId })).body.rider?.name], [200, 'Moses']);
 
-    section('closing a delivery stays with the rider and the office');
-    eq('she cannot mark it delivered', (await evelyn('PUT', `/deliveries/${deliveryId}/status`, { status: 'Delivered', cashCollected: 300 })).status, 403);
-    eq('nor failed', (await evelyn('PUT', `/deliveries/${deliveryId}/status`, { status: 'Failed', failureReason: 'x' })).status, 403);
-    eq('nor confirm cash or delete it', [(await evelyn('PUT', `/deliveries/${deliveryId}/remit`, {})).status, (await evelyn('DELETE', `/deliveries/${deliveryId}`)).status], [403, 403]);
-    eq('a consultant who is not supervisor cannot either', [(await anna('PUT', `/deliveries/${deliveryId}/status`, { status: 'Delivered', cashCollected: 300 })).status, (await anna('GET', '/deliveries')).status], [403, 403]);
-    eq('the delivery is untouched', (await prisma.delivery.findUnique({ where: { id: deliveryId } })).status, 'Assigned');
-    eq('the office closes it', (await boss('PUT', `/deliveries/${deliveryId}/status`, { status: 'Delivered', cashCollected: 300 })).status, 200);
-    eq('after which she cannot move it', (await evelyn('PUT', `/deliveries/${deliveryId}/rider`, { riderId: null })).status, 400);
+    // Two more of Lizzy's orders, made here so the team figures checked above are not disturbed.
+    const product = await prisma.product.findFirst({ where: { sku: 'SPK-1' } });
+    const mk = (n) => prisma.sale.create({ data: { orderNumber: `ORD-L${n}`, date: new Date(), status: 'Confirmed', totalPrice: 300, amountPaid: 300, paymentType: 'Cash', paymentStatus: 'Paid', customerName: `Lizzy customer ${n}`, customerCity: 'Kitwe', consultantId: seed.lizzyId, companyId: product.companyId, items: { create: [{ productId: product.id, qty: 1, unitPrice: 300, costPrice: 100, totalPrice: 300 }] } } });
+    const [byCar, byRun] = [await mk(1), await mk(2)];
+    const hired = await evelyn('POST', '/deliveries', { saleIds: [byCar.id], courier: 'yango', courierCost: 80, courierRef: 'Plate ABC' });
+    eq('she books a hired courier with its fare', [hired.status, hired.body[0]?.courier, hired.body[0]?.courierCost], [201, 'yango', 80]);
+    eq('the fare lands on the order', +(await prisma.sale.findUnique({ where: { id: byCar.id } })).shippingCost, 80);
+    const run = await evelyn('POST', '/deliveries/runs/parcels', { saleIds: [byRun.id], slot: '09:00', riderId: seed.mosesId });
+    eq('she puts a parcel on a courier run', run.status, 201);
+    eq('sees the runs', (await evelyn('GET', '/deliveries/runs')).status, 200);
+    const parcelId = (await prisma.delivery.findFirst({ where: { saleId: byRun.id } })).id;
+    eq('and sends the run out', (await evelyn('PUT', `/deliveries/runs/${run.body.id}/dispatch`, { parcels: [{ deliveryId: parcelId, fee: 50 }] })).status, 200);
+
+    section('closing a delivery on the office\'s behalf');
+    eq('a consultant who is not supervisor cannot close one or list them', [(await anna('PUT', `/deliveries/${deliveryId}/status`, { status: 'Delivered', cashCollected: 300 })).status, (await anna('GET', '/deliveries')).status], [403, 403]);
+    eq('she marks Moses\'s drop delivered', (await evelyn('PUT', `/deliveries/${deliveryId}/status`, { status: 'Delivered', cashCollected: 0 })).body.status, 'Delivered');
+    eq('and the hired one failed', (await evelyn('PUT', `/deliveries/${hired.body[0].id}/status`, { status: 'Failed', failureReason: 'Customer not available' })).body.status, 'Failed');
+    eq('she removes the failed one, sending the order back to be assigned', (await evelyn('DELETE', `/deliveries/${hired.body[0].id}`)).status, 200);
+    eq('the cash stays with the office', (await evelyn('PUT', `/deliveries/${deliveryId}/remit`, {})).status, 403);
+    eq('as do the rider\'s spending and the bike\'s finances', [(await evelyn('GET', '/deliveries/expenses')).status, (await evelyn('GET', '/deliveries/finances')).status, (await evelyn('GET', '/deliveries/performance')).status], [403, 403, 403]);
+    const cashDrop = await boss('POST', '/deliveries', { saleIds: [seed.annaPendingId], riderId: seed.mosesId });
+    await boss('PUT', `/deliveries/${cashDrop.body[0].id}/status`, { status: 'Delivered', cashCollected: 300 });
+    await boss('PUT', `/deliveries/${cashDrop.body[0].id}/remit`, {});
+    eq('nor can she remove a delivery whose cash the office has confirmed', (await evelyn('DELETE', `/deliveries/${cashDrop.body[0].id}`)).status, 403);
+    await boss('DELETE', `/deliveries/${cashDrop.body[0].id}`);
 
     section('the rest of the team is unchanged');
     eq('Anna still sees only her own', ids(await list(anna)), [seed.annaOutId, seed.annaOwnStockId, seed.annaPaidId].sort());

@@ -11,7 +11,8 @@ import { useAuth } from '../hooks/useAuth';
 
 // Everything said about one order: its payment notes, and the office's questions to the
 // consultant with their answers. The office asks and closes; the consultant answers. The sales
-// supervisor can add a follow-up to a colleague's thread, which does not take the turn from them.
+// supervisor asks about, follows up and closes a colleague's order the way the office does; her
+// messages are marked as the supervisor's and never answer for the consultant.
 export default function OrderQueryModal({ saleId, isOpen, onClose, onChanged }) {
   const { user } = useAuth();
   const isOffice = user?.role === 'admin' || user?.role === 'superadmin';
@@ -32,18 +33,20 @@ export default function OrderQueryModal({ saleId, isOpen, onClose, onChanged }) 
 
   const active = threads.find(t => t.status !== 'closed') || null;
   const consultantName = sale?.consultant?.name;
-  const canWrite = isOffice ? !!sale?.consultantId : !!active;
   // A consultant looking at someone else's order can only be the supervisor following it up.
   const isMine = !isOffice && !!sale && sale.consultantId === user?.consultantId;
-  const followingUp = !isOffice && !!sale && !isMine;
+  const followingUp = !isOffice && !!sale && !!sale.consultantId && !isMine;
+  // Who asks and closes: the office, and the supervisor on a colleague's order.
+  const asks = isOffice || followingUp;
+  const canWrite = asks ? !!sale?.consultantId : !!active;
 
   const send = async () => {
     if (sending || !text.trim()) return;
     setSending(true);
     try {
-      if (isOffice && !active) await raiseOrderQuery(saleId, text.trim());
+      if (asks && !active) await raiseOrderQuery(saleId, text.trim());
       else await replyOrderQuery(active.id, text.trim());
-      toast.success(isOffice ? `Sent to ${consultantName}` : followingUp ? 'Follow-up added' : 'Reply sent to the office');
+      toast.success(isOffice || (followingUp && !active) ? `Sent to ${consultantName}` : followingUp ? 'Follow-up added' : 'Reply sent to the office');
       setText('');
       await load();
       onChanged?.();
@@ -102,7 +105,7 @@ export default function OrderQueryModal({ saleId, isOpen, onClose, onChanged }) 
             </div>
             {threads.length === 0 ? (
               <p className="text-gray-400 text-xs">
-                {isOffice ? (consultantName ? `No queries yet. Ask ${consultantName} what is happening with this order.` : 'This order has no consultant to ask.') : `The office has not asked about this order.`}
+                {asks ? `No queries yet. Ask ${consultantName} what is happening with this order.` : isOffice ? 'This order has no consultant to ask.' : 'The office has not asked about this order.'}
               </p>
             ) : (
               <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
@@ -131,20 +134,20 @@ export default function OrderQueryModal({ saleId, isOpen, onClose, onChanged }) 
 
           {canWrite && (
             <div>
-              {followingUp && (
+              {followingUp && active && (
                 <p className="text-xs text-purple-700 bg-purple-50 border border-purple-100 rounded-lg px-3 py-2 mb-2">
                   This is {consultantName}'s order, so the reply is theirs to give. A note from you shows as the supervisor's and leaves the query {active?.status === 'open' ? `waiting on ${consultantName}` : 'with the office'}.
                 </p>
               )}
               <textarea value={text} onChange={e => setText(e.target.value)} rows={2} maxLength={1000}
-                placeholder={isOffice ? `Ask ${consultantName} about this order…` : followingUp ? `Follow up as supervisor…` : 'Tell the office what is happening…'}
+                placeholder={asks && !active ? `Ask ${consultantName} about this order…` : isOffice ? `Ask ${consultantName} about this order…` : followingUp ? `Follow up as supervisor…` : 'Tell the office what is happening…'}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500" />
               <div className="flex gap-2 mt-2">
                 <button onClick={send} disabled={sending || !text.trim()}
                   className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
-                  <FiSend size={14} /> {sending ? 'Sending…' : isOffice ? (active ? 'Send' : `Ask ${consultantName}`) : followingUp ? 'Add follow-up' : 'Reply'}
+                  <FiSend size={14} /> {sending ? 'Sending…' : asks && !active ? `Ask ${consultantName}` : isOffice ? 'Send' : followingUp ? 'Add follow-up' : 'Reply'}
                 </button>
-                {isOffice && active && (
+                {asks && active && (
                   <button onClick={close} disabled={sending}
                     className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50 disabled:opacity-50">
                     <FiCheck size={14} /> Close query
@@ -153,7 +156,7 @@ export default function OrderQueryModal({ saleId, isOpen, onClose, onChanged }) 
               </div>
             </div>
           )}
-          {!isOffice && !active && threads.length > 0 && <p className="text-xs text-gray-400">This query has been closed by the office.</p>}
+          {!asks && !active && threads.length > 0 && <p className="text-xs text-gray-400">This query has been closed.</p>}
         </div>
       )}
     </Modal>
