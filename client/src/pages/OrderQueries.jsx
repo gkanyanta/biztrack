@@ -13,7 +13,7 @@ import { useAuth } from '../hooks/useAuth';
 const TABS = {
   office: [{ key: 'answered', label: 'Replied' }, { key: 'open', label: 'Waiting on consultant' }, { key: 'closed', label: 'Closed' }],
   mine: [{ key: 'open', label: 'Needs your reply' }, { key: 'answered', label: 'Sent to office' }, { key: 'closed', label: 'Closed' }],
-  team: [{ key: 'open', label: 'Waiting on consultant' }, { key: 'answered', label: 'Waiting on office' }, { key: 'closed', label: 'Closed' }],
+  team: [{ key: 'open', label: 'Waiting on consultant' }, { key: 'answered', label: 'Replied' }, { key: 'closed', label: 'Closed' }],
 };
 
 // Every question the office has asked about an order, sorted by whose turn it is. The office
@@ -50,7 +50,7 @@ export default function OrderQueries() {
     mine: isSupervisor
       ? 'Questions from the office about your own orders. These are yours to answer.'
       : 'Questions from the office about your orders. Open one to reply.',
-    team: "Questions the office has asked your colleagues. The consultant answers; you follow up to make sure they do. A note you add shows as the supervisor's and does not answer for them.",
+    team: "Questions to your colleagues about their orders, from the office or from you. The consultant answers; you follow up, and close a query once it is settled. Ask about an order from the Sales Report.",
   }[view];
 
   const mineCount = summary?.waitingOnYou || 0;

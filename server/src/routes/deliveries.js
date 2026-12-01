@@ -196,21 +196,18 @@ router.use(authenticate);
 
 // ---- WHO SENDS ORDERS OUT ----
 
-// The office and the warehouse dispatch, and so does the sales supervisor: she puts orders on our
-// own riders and moves them between riders. Closing a delivery, booking a hired courier (its fare
-// is a cost on the order) and anything to do with the cash stay with the office.
+// The office and the warehouse dispatch, and so does the sales supervisor on the office's behalf:
+// assigning riders and hired couriers, courier runs, and closing a delivery. Confirming the cash,
+// the rider's spending and pay, and the bike's finances stay with the admin.
 const DISPATCH_OFFICE_ROLES = ['admin', 'superadmin', 'inventory'];
 const isDispatchSupervisor = (user) => user.role === 'consultant' && !!user.isSupervisor;
 function requireDispatcher(req, res, next) {
   if (DISPATCH_OFFICE_ROLES.includes(req.user.role) || isDispatchSupervisor(req.user)) return next();
   return res.status(403).json({ error: 'Admin, inventory or sales supervisor access required' });
 }
-// What a delivery costs us is not the supervisor's to see.
-const shapeForViewer = (user) => (d) => {
-  const shaped = shapeDelivery(d);
-  if (isDispatchSupervisor(user)) delete shaped.courierCost;
-  return shaped;
-};
+// Every dispatcher sees a delivery the same way, courier fare included: whoever books the courier
+// enters the fare.
+const shapeForViewer = () => (d) => shapeDelivery(d);
 
 // ---- RIDERS ----
 
@@ -415,14 +412,14 @@ router.get('/unassigned', requireDispatcher, async (req, res) => {
 
 router.get('/', async (req, res) => {
   try {
-    // Riders see their own; the office and the warehouse see all of it. The supervisor sees what
-    // is still out on the road and nothing of the cash. Every other login is refused.
+    // Riders see their own; the office, the warehouse and the supervisor see all of it, except
+    // that the supervisor is kept off the cash screens. Every other login is refused.
     const supervisor = isDispatchSupervisor(req.user);
     if (req.user.role !== 'rider' && !DISPATCH_OFFICE_ROLES.includes(req.user.role) && !supervisor) {
       return res.status(403).json({ error: 'Admin, inventory or rider access required' });
     }
-    if (supervisor && req.query.open !== 'true') {
-      return res.status(403).json({ error: 'The sales supervisor sees only deliveries still out on the road' });
+    if (supervisor && (req.query.unremitted === 'true' || req.query.remitted === 'true')) {
+      return res.status(403).json({ error: 'Confirming rider cash stays with the office' });
     }
     const prisma = req.app.locals.prisma;
     const where = { companyId: req.user.companyId };
@@ -452,9 +449,6 @@ router.post('/', requireDispatcher, async (req, res) => {
     const courier = DELIVERY_COURIERS.includes(req.body.courier) ? req.body.courier : 'rider';
     const ids = Array.isArray(saleIds) ? saleIds : (req.body.saleId ? [req.body.saleId] : []);
     if (!ids.length) return res.status(400).json({ error: 'Select at least one order' });
-    if (isDispatchSupervisor(req.user) && isHiredCourier(courier)) {
-      return res.status(403).json({ error: 'Booking a hired courier stays with the office' });
-    }
     // A hired courier is not one of our riders, so the two cannot both be set.
     if (isHiredCourier(courier) && riderId) {
       return res.status(400).json({ error: 'A hired courier is not one of our riders — leave the rider blank' });
@@ -506,7 +500,7 @@ router.put('/:id/status', async (req, res) => {
     if (!STATUSES.includes(status)) return res.status(400).json({ error: `Status must be one of ${STATUSES.join(', ')}` });
     // Closing a delivery records the cash taken at the door, so it is the rider's (his own only,
     // below) or the office's. It used to be open to any login.
-    if (req.user.role !== 'rider' && !DISPATCH_OFFICE_ROLES.includes(req.user.role)) {
+    if (req.user.role !== 'rider' && !DISPATCH_OFFICE_ROLES.includes(req.user.role) && !isDispatchSupervisor(req.user)) {
       return res.status(403).json({ error: 'Only the rider carrying it or the office can close a delivery' });
     }
 
@@ -588,10 +582,6 @@ router.put('/:id/rider', requireDispatcher, async (req, res) => {
     if (isHiredCourier(courier) && riderId) {
       return res.status(400).json({ error: 'A hired courier is not one of our riders — leave the rider blank' });
     }
-    if (isDispatchSupervisor(req.user)) {
-      if (isHiredCourier(courier)) return res.status(403).json({ error: 'Handing it to a hired courier stays with the office' });
-      if (delivery.status === 'Delivered') return res.status(400).json({ error: 'That delivery is already done' });
-    }
     // The fare for a trip booked now, which belongs on the order as its delivery cost. No rider
     // credit: the office books and pays a courier directly, unlike a parcel one of ours carries
     // to a counter out of his own pocket.
@@ -652,12 +642,22 @@ router.put('/:id/remit', requireAdmin, async (req, res) => {
   } catch (err) { console.error(err); res.status(500).json({ error: 'Something went wrong' }); }
 });
 
-router.delete('/:id', requireAdmin, async (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
+    // The admin, and the supervisor acting for the office. Not the warehouse: taking a delivery
+    // off an order is an office decision.
+    if (!['admin', 'superadmin'].includes(req.user.role) && !isDispatchSupervisor(req.user)) {
+      return res.status(403).json({ error: 'Admin access required' });
+    }
     const prisma = req.app.locals.prisma;
     const companyId = req.user.companyId;
     const delivery = await prisma.delivery.findFirst({ where: { id: req.params.id, companyId } });
     if (!delivery) return res.status(404).json({ error: 'Delivery not found' });
+    // Removing one whose cash the office has confirmed takes a payment back off the order, which
+    // is the admin's to do.
+    if (delivery.cashRemitted && !['admin', 'superadmin'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Its cash has been confirmed, so only the admin can remove it' });
+    }
     await prisma.$transaction(async (tx) => {
       // Reverse before deleting: the payment's link would otherwise be nulled and leave a
       // delivery payment on an order with no delivery behind it.
@@ -1476,7 +1476,7 @@ function shapeRun(run) {
 
 // The day's three sessions, whether or not a run exists for them yet — an empty session is still
 // a session, and seeing it is how the warehouse knows what is coming.
-router.get('/runs', requireAdminOrInventory, async (req, res) => {
+router.get('/runs', requireDispatcher, async (req, res) => {
   try {
     const prisma = req.app.locals.prisma;
     const companyId = req.user.companyId;
@@ -1510,7 +1510,7 @@ router.get('/runs', requireAdminOrInventory, async (req, res) => {
 });
 
 // Put prepared parcels on a session. Creates the run if that session has none yet.
-router.post('/runs/parcels', requireAdminOrInventory, async (req, res) => {
+router.post('/runs/parcels', requireDispatcher, async (req, res) => {
   try {
     const prisma = req.app.locals.prisma;
     const companyId = req.user.companyId;
@@ -1556,7 +1556,7 @@ router.post('/runs/parcels', requireAdminOrInventory, async (req, res) => {
 });
 
 // Take a parcel back off a run, while it is still open.
-router.delete('/runs/:id/parcels/:deliveryId', requireAdminOrInventory, async (req, res) => {
+router.delete('/runs/:id/parcels/:deliveryId', requireDispatcher, async (req, res) => {
   try {
     const prisma = req.app.locals.prisma;
     const companyId = req.user.companyId;
@@ -1585,7 +1585,7 @@ router.put('/runs/:id/dispatch', async (req, res) => {
     if (!run) return res.status(404).json({ error: 'Run not found' });
     // The rider taking the run holds the receipts and paid the fees, so he can record it going out
     // himself — his own run only. Everyone else outside the office and warehouse is refused.
-    const isOffice = ['admin', 'superadmin', 'inventory'].includes(req.user.role);
+    const isOffice = ['admin', 'superadmin', 'inventory'].includes(req.user.role) || isDispatchSupervisor(req.user);
     const isItsRider = req.user.role === 'rider' && !!req.user.riderId && run.riderId === req.user.riderId;
     if (!isOffice && !isItsRider) {
       return res.status(403).json({ error: req.user.role === 'rider' ? 'That run is not yours' : 'Admin or inventory access required' });
