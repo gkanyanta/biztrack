@@ -27,6 +27,9 @@
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.3",
     "prisma": "^5.22.0",
-    "xlsx": "^0.18.5"
+    "write-excel-file": "4.1.1"
+  },
+  "devDependencies": {
+    "fflate": "0.8.3"
   }
 }

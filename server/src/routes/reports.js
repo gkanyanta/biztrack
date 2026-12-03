@@ -1,6 +1,20 @@
 const router = require('express').Router();
 const { authenticate, requireAdmin } = require('../middleware/auth');
-const XLSX = require('xlsx');
+const writeExcelFile = require('write-excel-file/node').default;
+
+// A P&L statement as an .xlsx file: a bold header, bold totals and kwacha to two decimals.
+// (mirrored in api/index.js)
+async function pnlWorkbook(rows) {
+  const bold = new Set(['Revenue', 'Gross Profit', 'Total Expenses', 'Net Profit']);
+  const data = [
+    [{ value: 'Item', fontWeight: 'bold' }, { value: 'Amount (K)', fontWeight: 'bold', align: 'right' }],
+    ...rows.map(r => [
+      { value: r.Item, ...((bold.has(r.Item) || r.Item === 'EXPENSES') && { fontWeight: 'bold' }) },
+      r.Amount === '' ? null : { value: Math.round(r.Amount * 100) / 100, type: Number, format: '#,##0.00', ...(bold.has(r.Item) && { fontWeight: 'bold' }) },
+    ]),
+  ];
+  return writeExcelFile(data, { sheet: 'P&L Statement', columns: [{ width: 28 }, { width: 16 }] }).toBuffer();
+}
 const { business_month, business_monthBasis } = require('../utils/businessMonth');
 
 router.use(authenticate);
@@ -438,8 +452,7 @@ router.get('/export/csv', async (req, res) => {
       const expensesByCategory = {}; let totalExpenses = 0;
       expenses.forEach(e => { const amt = parseFloat(e.amount); if (!expensesByCategory[e.category]) expensesByCategory[e.category] = 0; expensesByCategory[e.category] += amt; totalExpenses += amt; });
       const pnlData = [{ Item: 'Revenue', Amount: revenue }, { Item: 'Cost of Goods Sold', Amount: -cogs }, { Item: 'Shipping Costs', Amount: -shippingCost }, { Item: 'Gross Profit', Amount: grossProfit }, { Item: '', Amount: '' }, { Item: 'EXPENSES', Amount: '' }, ...Object.entries(expensesByCategory).map(([cat, amt]) => ({ Item: cat, Amount: -amt })), { Item: 'Total Expenses', Amount: -totalExpenses }, { Item: '', Amount: '' }, { Item: 'Net Profit', Amount: grossProfit - totalExpenses }];
-      const wb = XLSX.utils.book_new(); const ws = XLSX.utils.json_to_sheet(pnlData); XLSX.utils.book_append_sheet(wb, ws, 'P&L Statement');
-      const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+      const buf = await pnlWorkbook(pnlData);
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=pnl-statement.xlsx');
       return res.send(buf);
