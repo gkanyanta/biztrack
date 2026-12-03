@@ -32,9 +32,9 @@ import MyAdvances from './pages/MyAdvances';
 import OrderQueries from './pages/OrderQueries';
 import Team from './pages/Team';
 
-// Store domains — serve store directly, no admin
-const STORE_DOMAINS = { 'store.privtech.net': 'privtech-solutions' };
-const isStoreDomain = window.location.hostname in STORE_DOMAINS;
+import { isStoreDomain } from './utils/storeDomains';
+import { isBiztrackApp } from './pwa';
+import AppUpdatePrompt from './components/AppUpdatePrompt';
 
 function PrivateRoute({ children }) {
   const { user, loading } = useAuth();
@@ -152,6 +152,7 @@ export default function App() {
       <AuthProvider>
         <AppRoutes />
         <Toaster position="top-right" toastOptions={{ duration: 3000 }} />
+        {isBiztrackApp && <AppUpdatePrompt />}
       </AuthProvider>
     </BrowserRouter>
   );
