@@ -5,7 +5,7 @@ const rateLimit = require('express-rate-limit');
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const XLSX = require('xlsx');
+const writeExcelFile = require('write-excel-file/node').default;
 const crypto = require('crypto');
 
 const app = express();
@@ -2882,6 +2882,20 @@ app.get('/api/v1/reports/inventory', authenticate, requireAdmin, async (req, res
   } catch (err) { console.error(err); res.status(500).json({ error: 'Something went wrong' }); }
 });
 
+// A P&L statement as an .xlsx file: a bold header, bold totals and kwacha to two decimals.
+// (mirrored in server/src/routes/reports.js)
+async function report_pnlWorkbook(rows) {
+  const bold = new Set(['Revenue', 'Gross Profit', 'Total Expenses', 'Net Profit']);
+  const data = [
+    [{ value: 'Item', fontWeight: 'bold' }, { value: 'Amount (K)', fontWeight: 'bold', align: 'right' }],
+    ...rows.map(r => [
+      { value: r.Item, ...((bold.has(r.Item) || r.Item === 'EXPENSES') && { fontWeight: 'bold' }) },
+      r.Amount === '' ? null : { value: Math.round(r.Amount * 100) / 100, type: Number, format: '#,##0.00', ...(bold.has(r.Item) && { fontWeight: 'bold' }) },
+    ]),
+  ];
+  return writeExcelFile(data, { sheet: 'P&L Statement', columns: [{ width: 28 }, { width: 16 }] }).toBuffer();
+}
+
 app.get('/api/v1/reports/export/csv', authenticate, requireAdmin, async (req, res) => {
   try {
     const companyId = req.user.companyId;
@@ -2906,8 +2920,8 @@ app.get('/api/v1/reports/export/csv', authenticate, requireAdmin, async (req, re
       const grossProfit = revenue - cogs - shippingCost;
       const expensesByCategory = {}; let totalExpenses = 0;
       expenses.forEach(e => { const a = parseFloat(e.amount); if (!expensesByCategory[e.category]) expensesByCategory[e.category] = 0; expensesByCategory[e.category] += a; totalExpenses += a; });
-      const pnlData = [{ Item: 'Revenue', Amount: revenue }, { Item: 'COGS', Amount: -cogs }, { Item: 'Shipping', Amount: -shippingCost }, { Item: 'Gross Profit', Amount: grossProfit }, ...Object.entries(expensesByCategory).map(([c, a]) => ({ Item: c, Amount: -a })), { Item: 'Total Expenses', Amount: -totalExpenses }, { Item: 'Net Profit', Amount: grossProfit - totalExpenses }];
-      const wb = XLSX.utils.book_new(); const ws = XLSX.utils.json_to_sheet(pnlData); XLSX.utils.book_append_sheet(wb, ws, 'P&L'); const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+      const pnlData = [{ Item: 'Revenue', Amount: revenue }, { Item: 'Cost of Goods Sold', Amount: -cogs }, { Item: 'Shipping Costs', Amount: -shippingCost }, { Item: 'Gross Profit', Amount: grossProfit }, { Item: '', Amount: '' }, { Item: 'EXPENSES', Amount: '' }, ...Object.entries(expensesByCategory).map(([c, a]) => ({ Item: c, Amount: -a })), { Item: 'Total Expenses', Amount: -totalExpenses }, { Item: '', Amount: '' }, { Item: 'Net Profit', Amount: grossProfit - totalExpenses }];
+      const buf = await report_pnlWorkbook(pnlData);
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', 'attachment; filename=pnl-statement.xlsx');
       return res.send(buf);
