@@ -586,6 +586,18 @@ function payroll_collectedGoods(consultant, sales, cycle) {
   return round2(collected);
 }
 
+// Where a consultant stands against a cycle's target, given what has been collected so far.
+function payroll_targetProgress(goal, collected) {
+  if (!goal) return null;
+  const aim = payroll_num(goal.target), flat = payroll_num(goal.bonus), rate = payroll_num(goal.bonusRate);
+  const reached = collected >= aim;
+  const bonusNow = reached ? round2(flat + ((collected - aim) * rate) / 100) : 0;
+  return {
+    id: goal.id, target: aim, bonus: flat, bonusRate: rate, collected, reached, bonusNow,
+    toGo: round2(Math.max(0, aim - collected)), progress: aim > 0 ? Math.min(100, round2((collected / aim) * 100)) : 0,
+  };
+}
+
 // The person a loan or adjustment is for, checked against the company.
 async function payroll_resolvePerson(prisma, companyId, { personKind, personId }) {
   if (!personId) return null;
@@ -807,17 +819,8 @@ async function payroll_run(prisma, companyId, requestedPeriod) {
       // A target for the cycle pays its bonus once what has been collected reaches it.
       const collected = payroll_collectedGoods(c, sales, cycle);
       const goal = targets.find(t => t.consultantId === c.id) || null;
-      let target = null;
-      if (goal) {
-        const aim = payroll_num(goal.target), flat = payroll_num(goal.bonus), rate = payroll_num(goal.bonusRate);
-        const reached = collected >= aim;
-        const bonusNow = reached ? round2(flat + ((collected - aim) * rate) / 100) : 0;
-        if (bonusNow > 0) earning.push({ kind: 'bonus', label: `Target bonus: ${kwacha(collected)} collected against a target of ${kwacha(aim)}`, amount: bonusNow });
-        target = {
-          id: goal.id, target: aim, bonus: flat, bonusRate: rate, collected, reached, bonusNow,
-          toGo: round2(Math.max(0, aim - collected)), progress: aim > 0 ? Math.min(100, round2((collected / aim) * 100)) : 0,
-        };
-      }
+      const target = payroll_targetProgress(goal, collected);
+      if (target && target.bonusNow > 0) earning.push({ kind: 'bonus', label: `Target bonus: ${kwacha(collected)} collected against a target of ${kwacha(target.target)}`, amount: target.bonusNow });
       // Offered when a target is being set: ten percent above their recent cycles, so it asks
       // for more than usual without asking for their best month ever.
       const recentCycles = [1, 2, 3]
@@ -1384,4 +1387,5 @@ module.exports.payrollInternals = {
   PAYROLL_EXPENSE_CATEGORY, PAYROLL_STAFF_PAYMENT_TYPES,
   payroll_isCost, payroll_raiseExpense, payroll_dropExpense, payroll_accrue, payroll_staffSummary,
   payroll_run, payroll_consultantPay, payroll_finalisedCycleOf, payroll_payslipHistory,
+  payroll_collectedGoods, payroll_targetProgress,
 };

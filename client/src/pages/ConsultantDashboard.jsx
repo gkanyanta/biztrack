@@ -23,7 +23,7 @@ export default function ConsultantDashboard() {
   if (loading) return <LoadingSpinner />;
   if (!data) return <p className="text-red-500">Failed to load{error ? `: ${error}` : ''}</p>;
 
-  const { consultant, cycle, today, thisCycle, allTime, recentSales, recentPayments, payslip, payslipHistory = [] } = data;
+  const { consultant, cycle, today, thisCycle, allTime, recentSales, recentPayments, target, payslip, payslipHistory = [] } = data;
   const savePayslip = (slip) => downloadPayslip({
     slip, name: consultant.name, jobTitle: 'Sales consultant', periodLabel: slip.period, periodName: slip.periodName,
     status: slip.status, finalisedAt: slip.finalisedAt,
@@ -76,12 +76,35 @@ export default function ConsultantDashboard() {
       <div>
         <h3 className="text-sm font-semibold text-gray-700 mb-1">This Pay Cycle</h3>
         {cycle && <p className="text-xs text-gray-400 mb-3">{cycleFrom} – {cycleTo}</p>}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           <StatCard icon={FiShoppingCart} label="Orders" value={thisCycle.ordersCount} color="bg-blue-500" />
           <StatCard icon={FiTrendingUp} label="Products Sold" value={thisCycle.productsSold} color="bg-purple-500" />
           <StatCard icon={FiDollarSign} label="Revenue" value={formatMoney(thisCycle.revenue)} color="bg-indigo-500" />
+          <StatCard icon={FiDollarSign} label="Collected" value={formatMoney(thisCycle.collected)} color="bg-teal-500" />
           <StatCard icon={FiCreditCard} label="Commission Earned" value={formatMoney(thisCycle.commissionEarned)} color="bg-emerald-600" accent />
         </div>
+        <p className="text-xs text-gray-500 mt-2">
+          Revenue is the full value of your orders, delivery fees and unpaid orders included.
+          Collected is what customers have paid for the goods: your commission and target count this.
+        </p>
+        {/* The target for the cycle running now, and what reaching it is worth. */}
+        {target && (
+          <div className="mt-3 bg-blue-50 border border-blue-100 rounded-lg p-4 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <p className="font-medium text-blue-900">Your target · {cycleFrom} – {cycleTo}</p>
+              <p className="text-blue-900 font-semibold">{formatMoney(target.collected)} of {formatMoney(target.target)}</p>
+            </div>
+            <div className="w-full bg-white rounded-full h-2 mt-2">
+              <div className={`h-2 rounded-full ${target.reached ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${target.progress}%` }} />
+            </div>
+            <p className="text-xs text-blue-800 mt-2">
+              {target.reached
+                ? `Target reached. Your bonus so far is ${formatMoney(target.bonusNow)}, and it grows with every paid order from here.`
+                : `${formatMoney(target.toGo)} to go for a bonus of ${formatMoney(target.bonus)}${target.bonusRate > 0 ? `, plus ${target.bonusRate}% of everything above the target` : ''}.`}
+              {' '}Only orders customers have paid for count.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Balance */}
@@ -105,24 +128,6 @@ export default function ConsultantDashboard() {
             <p className="text-xl font-bold text-blue-700">{formatMoney(allTime.allowancePaid)}</p>
           </div>
         </div>
-        {/* The target for the cycle, and what reaching it is worth. */}
-        {payslip?.target && (
-          <div className="mt-3 bg-blue-50 border border-blue-100 rounded-lg p-4 text-sm">
-            <div className="flex items-center justify-between gap-3">
-              <p className="font-medium text-blue-900">Your target · {payslip.periodName}</p>
-              <p className="text-blue-900 font-semibold">{formatMoney(payslip.target.collected)} of {formatMoney(payslip.target.target)}</p>
-            </div>
-            <div className="w-full bg-white rounded-full h-2 mt-2">
-              <div className={`h-2 rounded-full ${payslip.target.reached ? 'bg-emerald-500' : 'bg-blue-500'}`} style={{ width: `${payslip.target.progress}%` }} />
-            </div>
-            <p className="text-xs text-blue-800 mt-2">
-              {payslip.target.reached
-                ? `Target reached. Your bonus so far is ${formatMoney(payslip.target.bonusNow)}, and it grows with every paid order from here.`
-                : `${formatMoney(payslip.target.toGo)} to go for a bonus of ${formatMoney(payslip.target.bonus)}${payslip.target.bonusRate > 0 ? `, plus ${payslip.target.bonusRate}% of everything above the target` : ''}.`}
-              {' '}Only orders customers have paid for count.
-            </p>
-          </div>
-        )}
         {/* How the figure above is made up: the payslip as it stands today. */}
         {payslip && (
           <div className="mt-3 bg-white border border-gray-100 rounded-lg p-4 text-sm">

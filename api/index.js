@@ -4348,6 +4348,11 @@ app.get('/api/v1/dashboard/consultant', authenticate, async (req, res) => {
     const revenueInCycle = sum(cycleSales, s => parseFloat(s.totalPrice));
     const commissionEarnedCycle = calcCommission(consultant.payType, consultant.commissionRate, consultant.tierThreshold, consultant.tierRate, cycleSales);
 
+    // What customers have paid for the goods on this cycle's orders: the figure commission and
+    // the target are measured in. Revenue above is every order's full value, delivery included.
+    const collectedInCycle = payroll_collectedGoods(consultant, allSales, currentCycle);
+    const cycleGoal = await prisma.consultantTarget.findFirst({ where: { consultantId, companyId, period: currentCycle.label } });
+    const cycleTarget = payroll_targetProgress(cycleGoal, collectedInCycle);
     const payments = await prisma.commissionPayment.findMany({ where: { consultantId, companyId }, orderBy: { createdAt: 'desc' } });
     const totalProductsSoldAllTime = sum(allSales, s => s.items.reduce((q, i) => q + i.qty, 0));
     const revenueAllTime = sum(allSales, s => parseFloat(s.totalPrice));
@@ -4367,10 +4372,12 @@ app.get('/api/v1/dashboard/consultant', authenticate, async (req, res) => {
       consultant: { id: consultant.id, name: consultant.name, payType: consultant.payType, commissionRate: consultant.commissionRate, tierThreshold: consultant.tierThreshold, tierRate: consultant.tierRate, monthlyAllowance: consultant.monthlyAllowance },
       cycle: { from: currentCycle.periodFrom, to: currentCycle.periodTo, payDate: currentCycle.payDate, label: currentCycle.label },
       today: { ordersCount: todaySales.length, productsSold: sum(todaySales, s => s.items.reduce((q, i) => q + i.qty, 0)), revenue: sum(todaySales, s => parseFloat(s.totalPrice)) },
-      thisCycle: { ordersCount: cycleSales.length, productsSold: productsSoldInCycle, revenue: revenueInCycle, commissionEarned: commissionEarnedCycle },
+      thisCycle: { ordersCount: cycleSales.length, productsSold: productsSoldInCycle, revenue: revenueInCycle, collected: collectedInCycle, commissionEarned: commissionEarnedCycle },
       allTime: { ordersCount: allSales.length, productsSold: totalProductsSoldAllTime, commissionEarned: commissionEarnedAllTime, commissionPaid, allowancePaid, advancePaid, balance },
       recentSales: allSales.slice(0, 10).map(s => ({ id: s.id, orderNumber: s.orderNumber, date: s.date, customerName: s.customerName, totalPrice: s.totalPrice, status: s.status, paymentStatus: s.paymentStatus, productsCount: s.items.reduce((q, i) => q + i.qty, 0) })),
       recentPayments: payments.slice(0, 10),
+      // The target for the cycle running now, whichever payslip is open.
+      target: cycleTarget,
       payslip, payslipHistory,
     });
   } catch (err) { console.error(err); res.status(500).json({ error: 'Something went wrong' }); }
@@ -5272,6 +5279,18 @@ function payroll_collectedGoods(consultant, sales, cycle) {
   return round2(collected);
 }
 
+// Where a consultant stands against a cycle's target, given what has been collected so far.
+function payroll_targetProgress(goal, collected) {
+  if (!goal) return null;
+  const aim = payroll_num(goal.target), flat = payroll_num(goal.bonus), rate = payroll_num(goal.bonusRate);
+  const reached = collected >= aim;
+  const bonusNow = reached ? round2(flat + ((collected - aim) * rate) / 100) : 0;
+  return {
+    id: goal.id, target: aim, bonus: flat, bonusRate: rate, collected, reached, bonusNow,
+    toGo: round2(Math.max(0, aim - collected)), progress: aim > 0 ? Math.min(100, round2((collected / aim) * 100)) : 0,
+  };
+}
+
 // The person a loan or adjustment is for, checked against the company.
 async function payroll_resolvePerson(prisma, companyId, { personKind, personId }) {
   if (!personId) return null;
@@ -5493,17 +5512,8 @@ async function payroll_run(prisma, companyId, requestedPeriod) {
       // A target for the cycle pays its bonus once what has been collected reaches it.
       const collected = payroll_collectedGoods(c, sales, cycle);
       const goal = targets.find(t => t.consultantId === c.id) || null;
-      let target = null;
-      if (goal) {
-        const aim = payroll_num(goal.target), flat = payroll_num(goal.bonus), rate = payroll_num(goal.bonusRate);
-        const reached = collected >= aim;
-        const bonusNow = reached ? round2(flat + ((collected - aim) * rate) / 100) : 0;
-        if (bonusNow > 0) earning.push({ kind: 'bonus', label: `Target bonus: ${kwacha(collected)} collected against a target of ${kwacha(aim)}`, amount: bonusNow });
-        target = {
-          id: goal.id, target: aim, bonus: flat, bonusRate: rate, collected, reached, bonusNow,
-          toGo: round2(Math.max(0, aim - collected)), progress: aim > 0 ? Math.min(100, round2((collected / aim) * 100)) : 0,
-        };
-      }
+      const target = payroll_targetProgress(goal, collected);
+      if (target && target.bonusNow > 0) earning.push({ kind: 'bonus', label: `Target bonus: ${kwacha(collected)} collected against a target of ${kwacha(target.target)}`, amount: target.bonusNow });
       // Offered when a target is being set: ten percent above their recent cycles, so it asks
       // for more than usual without asking for their best month ever.
       const recentCycles = [1, 2, 3]
