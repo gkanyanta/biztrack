@@ -211,6 +211,9 @@ module.exports = {
     eq('reached, it pays the bonus and a share of what is above it', [annie.target.reached, annie.target.bonusNow, annie.netPay], [true, 55, 65]);
     eq('as its own line on the payslip', line(annie, 'bonus').length, 1);
     eq('and the consultant can see where she stands', (await (await loginAs(base, 'annie'))('GET', '/dashboard/consultant')).body.payslip.target.bonusNow, 55);
+    const dash = (await (await loginAs(base, 'annie'))('GET', '/dashboard/consultant')).body;
+    eq('her dashboard shows what is collected beside revenue', dash.thisCycle.collected, 200);
+    eq('and the target for the cycle running now', [dash.target.collected, dash.target.reached, dash.target.bonusNow], [200, true, 55]);
     eq('a finalised cycle\'s target cannot be changed', (await api('PUT', '/payroll/targets', { consultantId: annieId, period: L2, target: 100 })).status, 400);
     eq('a target can be removed again', (await api('DELETE', `/payroll/targets/${annie.target.id}`)).status, 200);
     eq('taking the bonus with it', slip(await run(L0), 'Annie').netPay, 10);

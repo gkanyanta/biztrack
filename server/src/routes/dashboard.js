@@ -35,6 +35,11 @@ router.get('/consultant', async (req, res) => {
     const calcComm = (sales) => calcCommission(consultant.payType, consultant.commissionRate, consultant.tierThreshold, consultant.tierRate, sales);
     const commissionEarnedCycle = calcComm(cycleSales);
 
+    // What customers have paid for the goods on this cycle's orders: the figure commission and
+    // the target are measured in. Revenue above is every order's full value, delivery included.
+    const collectedInCycle = payrollInternals.payroll_collectedGoods(consultant, allSales, currentCycle);
+    const cycleGoal = await prisma.consultantTarget.findFirst({ where: { consultantId, companyId, period: currentCycle.label } });
+    const cycleTarget = payrollInternals.payroll_targetProgress(cycleGoal, collectedInCycle);
     const payments = await prisma.commissionPayment.findMany({ where: { consultantId, companyId }, orderBy: { createdAt: 'desc' } });
     const totalProductsSoldAllTime = sum(allSales, s => s.items.reduce((q, i) => q + i.qty, 0));
     const commissionEarnedAllTime = calcComm(allSales);
@@ -53,10 +58,12 @@ router.get('/consultant', async (req, res) => {
       consultant: { id: consultant.id, name: consultant.name, payType: consultant.payType, commissionRate: consultant.commissionRate, tierThreshold: consultant.tierThreshold, tierRate: consultant.tierRate, monthlyAllowance: consultant.monthlyAllowance },
       cycle: { from: currentCycle.periodFrom, to: currentCycle.periodTo, payDate: currentCycle.payDate, label: currentCycle.label },
       today: { ordersCount: todaySales.length, productsSold: sum(todaySales, s => s.items.reduce((q, i) => q + i.qty, 0)), revenue: sum(todaySales, s => parseFloat(s.totalPrice)) },
-      thisCycle: { ordersCount: cycleSales.length, productsSold: productsSoldInCycle, revenue: revenueInCycle, commissionEarned: commissionEarnedCycle },
+      thisCycle: { ordersCount: cycleSales.length, productsSold: productsSoldInCycle, revenue: revenueInCycle, collected: collectedInCycle, commissionEarned: commissionEarnedCycle },
       allTime: { ordersCount: allSales.length, productsSold: totalProductsSoldAllTime, commissionEarned: commissionEarnedAllTime, commissionPaid, allowancePaid, advancePaid, balance },
       recentSales: allSales.slice(0, 10).map(s => ({ id: s.id, orderNumber: s.orderNumber, date: s.date, customerName: s.customerName, totalPrice: s.totalPrice, status: s.status, paymentStatus: s.paymentStatus, productsCount: s.items.reduce((q, i) => q + i.qty, 0) })),
       recentPayments: payments.slice(0, 10),
+      // The target for the cycle running now, whichever payslip is open.
+      target: cycleTarget,
       payslip, payslipHistory,
     });
   } catch (err) { console.error(err); res.status(500).json({ error: 'Something went wrong' }); }
