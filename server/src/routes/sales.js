@@ -10,8 +10,23 @@ const saleInclude = { items: { include: { product: true, stockSourceConsultant: 
   // Where the order physically is, so the office can answer "where is it" from the sales list.
   delivery: { select: { id: true, status: true, cashCollected: true, cashRemitted: true, rider: { select: { name: true } } } },
   // ZRA Smart Invoice documents, for companies that have it; an empty list for everyone else.
-  fiscalDocuments: { select: ZRA_DOC_SELECT, orderBy: { createdAt: 'asc' } } };
+  fiscalDocuments: { select: ZRA_DOC_SELECT, orderBy: { createdAt: 'asc' } },
+  // Enough to label an order returned, or partly returned, in the list.
+  returns: { where: { status: { in: ['completed', 'requested'] } }, select: { kind: true, status: true } } };
+// The returns shown on an order: what came back, and what it did.
+const SALE_RETURNS_INCLUDE = { items: { include: { product: { select: { name: true, variantLabel: true } } } }, requestedBy: { select: { name: true } }, recordedBy: { select: { name: true } } };
 const SALE_SORT_FIELDS = { orderNumber: 'orderNumber', customerName: 'customerName', totalPrice: 'totalPrice', status: 'status', paymentStatus: 'paymentStatus', date: 'date' };
+
+// What goods that came back mean for changing an order. A return in full closed the order: its
+// goods are back on the shelf or in the damaged count, so it cannot be reopened. Any return keeps
+// the order from being deleted, because the return, its refund and its recovery point at it.
+async function sale_returnRefusal(prisma, saleId, change) {
+  const returns = await prisma.saleReturn.findMany({ where: { saleId, status: { in: ['completed', 'requested'] } }, select: { kind: true, status: true } });
+  if (!returns.length) return null;
+  if (change.delete) return 'Goods on this order have been returned, so it cannot be deleted.';
+  if (change.status !== undefined && returns.some(r => r.kind === 'full' && r.status === 'completed')) return 'This order was returned in full. Record a new sale if the customer wants the goods again.';
+  return null;
+}
 
 function calcSaleProfit(s) {
   const cogs = (s.items || []).reduce((sum, i) => sum + (parseFloat(i.costPrice) * i.qty), 0);
@@ -363,7 +378,7 @@ router.get('/:id', async (req, res) => {
     const companyId = req.user.companyId;
     const where = { id: req.params.id, companyId };
     if (req.user.role === 'consultant' && !req.user.isSupervisor) where.consultantId = req.user.consultantId;
-    const sale = await prisma.sale.findFirst({ where, include: { ...saleInclude, statusHistory: { orderBy: { createdAt: 'desc' } }, creditPayments: { orderBy: { createdAt: 'desc' } }, debtReminders: { orderBy: { sentAt: 'desc' } }, paymentNotes: { orderBy: { createdAt: 'desc' } }, delivery: { include: { rider: { select: { name: true, phone: true } } } } } });
+    const sale = await prisma.sale.findFirst({ where, include: { ...saleInclude, statusHistory: { orderBy: { createdAt: 'desc' } }, creditPayments: { orderBy: { createdAt: 'desc' } }, debtReminders: { orderBy: { sentAt: 'desc' } }, paymentNotes: { orderBy: { createdAt: 'desc' } }, delivery: { include: { rider: { select: { name: true, phone: true } } } }, returns: { orderBy: { createdAt: 'desc' }, include: SALE_RETURNS_INCLUDE } } });
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
     // Strip cost-exposing fields for consultants
     if (req.user.role === 'consultant') {
@@ -628,7 +643,7 @@ router.put('/:id/status', async (req, res) => {
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
     const oldStatus = sale.status;
     if (status !== oldStatus) {
-      const refusal = await zra_refuseChange(prisma, companyId, sale.id, { status });
+      const refusal = await zra_refuseChange(prisma, companyId, sale.id, { status }) || await sale_returnRefusal(prisma, sale.id, { status });
       if (refusal) return res.status(409).json({ error: refusal });
     }
     const stockDeductStatuses = ['Confirmed', 'Shipped', 'Delivered'];
@@ -715,7 +730,7 @@ router.delete('/:id', async (req, res) => {
     const companyId = req.user.companyId;
     const sale = await prisma.sale.findFirst({ where: { id: req.params.id, companyId }, include: { items: true } });
     if (!sale) return res.status(404).json({ error: 'Sale not found' });
-    const refusal = await zra_refuseChange(prisma, companyId, sale.id, { delete: true });
+    const refusal = await zra_refuseChange(prisma, companyId, sale.id, { delete: true }) || await sale_returnRefusal(prisma, sale.id, { delete: true });
     if (refusal) return res.status(409).json({ error: refusal });
 
     await prisma.$transaction(async (tx) => {
