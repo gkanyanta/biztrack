@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import Pagination from '../components/Pagination';
 import SortableHeader from '../components/SortableHeader';
 import useTableControls from '../hooks/useTableControls';
+import DamagedStock from '../components/DamagedStock';
 
 export default function Inventory() {
   const [data, setData] = useState({ items: [], summary: {} });
@@ -202,6 +203,8 @@ export default function Inventory() {
           </div>
         )}
       </div>
+
+      <DamagedStock currencySymbol={currencySymbol} />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { getSales, createSale, updateSale, updateSaleStatus, deleteSale, getProducts, getShippingRates, recordCreditPayment, getSale, getConsultants } from '../services/api';
+import { getSales, createSale, updateSale, updateSaleStatus, deleteSale, getProducts, getShippingRates, recordCreditPayment, getSale, getConsultants, getReturns } from '../services/api';
 import { formatMoney, formatDate, formatDateTime, ORDER_STATUSES, PAYMENT_STATUSES, PAYMENT_METHODS, SOURCES, PAYMENT_TYPES } from '../utils/format';
 import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -17,6 +17,8 @@ import { FiPlus, FiEdit2, FiTrash2, FiSearch, FiShoppingCart, FiEye, FiPackage, 
 import BarcodeScanner from '../components/BarcodeScanner';
 import { useAuth } from '../hooks/useAuth';
 import ZraTag from '../components/ZraTag';
+import ReturnTag from '../components/ReturnTag';
+import ReturnPanel from '../components/ReturnPanel';
 import { zraInvoice, zraCreditNote } from '../utils/zra';
 
 // Where the order physically is, in the words the office uses rather than the rider's status name.
@@ -86,7 +88,16 @@ export default function Sales() {
 
   const salesTable = useServerTable({ pageSize: 25 });
 
+  // Returns consultants have asked for, waiting on the office or the supervisor to decide.
+  const decidesReturns = !isConsultant || isSupervisor;
+  const [returnsWaiting, setReturnsWaiting] = useState([]);
+  const loadReturnsWaiting = () => {
+    if (decidesReturns) getReturns({ status: 'requested' }).then(res => setReturnsWaiting(res.data)).catch(() => {});
+  };
+  useEffect(() => { loadReturnsWaiting(); }, [decidesReturns]);
+
   const loadSales = () => {
+    loadReturnsWaiting();
     setLoading(true);
     getSales({ search: search || undefined, status: statusFilter || undefined, ...salesTable.params })
       .then(res => { setSales(res.data.data); setSalesTotal(res.data.total); setSalesTotalPages(res.data.totalPages); })
@@ -275,6 +286,16 @@ export default function Sales() {
 
   return (
     <div className="space-y-6 pb-20 lg:pb-0">
+      {returnsWaiting.length > 0 && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 text-sm text-rose-800 flex flex-wrap items-center gap-2">
+          <span className="font-medium">{returnsWaiting.length === 1 ? 'A return is' : `${returnsWaiting.length} returns are`} waiting for you:</span>
+          {returnsWaiting.map(r => (
+            <button key={r.id} onClick={() => openDetail({ id: r.saleId })} className="underline hover:text-rose-900">
+              {r.order?.orderNumber} ({r.reasonLabel}{r.requestedBy?.name ? `, ${r.requestedBy.name}` : ''})
+            </button>
+          ))}
+        </div>
+      )}
       {/* Quick Add from Product Tiles */}
       <div>
         <div className="flex items-center justify-between mb-3">
@@ -393,6 +414,7 @@ export default function Sales() {
                       ) : <span className="text-xs text-gray-600">{s.status}</span>}
                       <DeliveryTag delivery={s.delivery} />
                       <ZraTag sale={s} />
+                      <ReturnTag sale={s} />
                     </td>
                     <td className="p-3 text-center hidden sm:table-cell">
                       {isMine(s) ? (
@@ -717,7 +739,7 @@ export default function Sales() {
                 <div><span className="text-gray-500">Phone:</span> {showDetail.customerPhone || '-'}</div>
                 <div><span className="text-gray-500">City:</span> {showDetail.customerCity || '-'}</div>
                 <div><span className="text-gray-500">Source:</span> {showDetail.source || '-'}</div>
-                <div><span className="text-gray-500">Status:</span> <StatusBadge status={showDetail.status} /></div>
+                <div><span className="text-gray-500">Status:</span> <StatusBadge status={showDetail.status} /> <ReturnTag sale={showDetail} /></div>
                 <div><span className="text-gray-500">Payment:</span> <PaymentBadge status={showDetail.paymentStatus} /> <span className="text-gray-400 ml-1">({showDetail.paymentType})</span></div>
               </div>
               <ReceiptButton saleId={showDetail.id} size={20} className="ml-3 p-2 bg-blue-50 rounded-lg hover:bg-blue-100" />
@@ -820,6 +842,8 @@ export default function Sales() {
                 )}
               </div>
             )}
+            {/* Goods coming back: recorded, asked for, or waiting on the office. */}
+            <ReturnPanel sale={showDetail} user={user} onChanged={() => { openDetail(showDetail); loadSales(); }} />
             {/* Changes made by the supervisor or the office to someone else's order. */}
             {showDetail.changeLogs?.length > 0 && (
               <div className="bg-indigo-50 border border-indigo-100 rounded-lg p-3 text-xs space-y-1">

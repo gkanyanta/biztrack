@@ -271,3 +271,9 @@ export const confirmPaymentReceived = (deliveryId, data) => api.put(`/deliveries
 export const getConsultantNames = () => api.get('/consultants/names');
 
 export default api;
+export const getReturns = (params) => api.get('/returns', { params });
+export const createReturn = (data) => api.post('/returns', data);
+export const completeReturn = (id, data) => api.post(`/returns/${id}/complete`, data);
+export const rejectReturn = (id, reason) => api.post(`/returns/${id}/reject`, { reason });
+export const clearDamagedStock = (productId, data) => api.post(`/returns/damaged/${productId}`, data);
+export const getDamagedStock = () => api.get('/returns/damaged');
