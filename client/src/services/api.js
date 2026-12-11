@@ -15,7 +15,10 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    // A wrong password on the login form is a 401 too; let the form show the error instead of
+    // reloading /login, which wiped the message and looked like an endless loop.
+    const isLoginAttempt = err.config?.url === '/auth/login';
+    if (err.response?.status === 401 && !isLoginAttempt) {
       localStorage.removeItem('biztrack_token');
       localStorage.removeItem('biztrack_user');
       window.location.href = '/login';
