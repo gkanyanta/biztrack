@@ -389,6 +389,17 @@ function validateCustomer(req, res, next) {
 }
 
 // ---- AUTH ----
+// Phone keyboards capitalise the first letter and autocomplete adds a trailing space, so a login
+// that misses on the exact username retries ignoring case, but only when exactly one account
+// matches that way: two usernames differing only in case are never confused.
+async function findLoginUser(prisma, rawUsername) {
+  const username = rawUsername.trim();
+  const exact = await prisma.user.findUnique({ where: { username }, include: { company: true } });
+  if (exact) return exact;
+  const loose = await prisma.user.findMany({ where: { username: { equals: username, mode: 'insensitive' } }, include: { company: true }, take: 2 });
+  return loose.length === 1 ? loose[0] : null;
+}
+
 app.post('/api/v1/auth/register', authLimiter, validateRegister, async (req, res) => {
   try {
     const { companyName, username, password, name } = req.body;
@@ -425,7 +436,7 @@ app.post('/api/v1/auth/register', authLimiter, validateRegister, async (req, res
 app.post('/api/v1/auth/login', authLimiter, validateLogin, async (req, res) => {
   try {
     const { username, password } = req.body;
-    const user = await prisma.user.findUnique({ where: { username }, include: { company: true } });
+    const user = await findLoginUser(prisma, username);
     if (!user) return res.status(401).json({ error: 'Invalid credentials' });
     const valid = await bcrypt.compare(password, user.password);
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
