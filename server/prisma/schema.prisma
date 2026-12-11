@@ -113,6 +113,7 @@ model Product {
   stockTransfers  StockTransfer[]
   quoteItems      QuoteItem[]
   returnItems     SaleReturnItem[]
+  returnOutItems  SaleReturnOutItem[]
   group           ProductGroup?     @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   @@unique([companyId, sku])
@@ -1091,7 +1092,9 @@ model SaleReturn {
   id              String           @id @default(cuid())
   saleId          String
   sale            Sale             @relation(fields: [saleId], references: [id])
-  // full | partial
+  // return | replacement (the same item goes out instead) | swap (different goods go out)
+  type            String           @default("return")
+  // full | partial: how much of the order came back
   kind            String
   // requested | completed | rejected
   status          String           @default("completed")
@@ -1123,6 +1126,7 @@ model SaleReturn {
   company         Company          @relation(fields: [companyId], references: [id])
   createdAt       DateTime         @default(now())
   items           SaleReturnItem[]
+  outItems        SaleReturnOutItem[]
 
   @@index([companyId, status])
   @@index([saleId])
@@ -1134,6 +1138,20 @@ model SaleReturnItem {
   saleReturn              SaleReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
   // The order line it came off; null once that line has gone (the whole of it was returned).
   saleItemId              String?
+  productId               String
+  product                 Product    @relation(fields: [productId], references: [id])
+  qty                     Int
+  unitPrice               Decimal    @db.Decimal(10, 2)
+  stockSourceConsultantId String?
+
+  @@index([returnId])
+}
+
+// What goes out to the customer in a replacement or swap, and from which stock (null: main store).
+model SaleReturnOutItem {
+  id                      String     @id @default(cuid())
+  returnId                String
+  saleReturn              SaleReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
   productId               String
   product                 Product    @relation(fields: [productId], references: [id])
   qty                     Int
