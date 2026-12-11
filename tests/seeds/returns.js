@@ -21,6 +21,9 @@ module.exports = async function seed(prisma) {
   const speaker = await prisma.product.create({ data: { name: 'Speaker', sku: 'SPK-1', costPrice: 100, sellingPrice: 300, stock: 50, companyId: company.id } });
   const cable = await prisma.product.create({ data: { name: 'Cable', sku: 'CBL-1', costPrice: 10, sellingPrice: 50, stock: 20, companyId: company.id } });
   await prisma.consultantStock.create({ data: { consultantId: anna.id, productId: speaker.id, qty: 4, companyId: company.id } });
+  // For exchanges: a dearer item to swap up to, and one with nothing in stock.
+  const headset = await prisma.product.create({ data: { name: 'Headset', sku: 'HDS-1', costPrice: 200, sellingPrice: 500, stock: 5, companyId: company.id } });
+  const tripod = await prisma.product.create({ data: { name: 'Tripod', sku: 'TRP-1', costPrice: 50, sellingPrice: 150, stock: 0, companyId: company.id } });
 
   const daysAgo = (d) => new Date(Date.now() - d * 864e5);
   let n = 0;
@@ -52,10 +55,24 @@ module.exports = async function seed(prisma) {
   const invoiced = await sale(anna.id, [[speaker, 2, 300]]);
   await prisma.fiscalDocument.create({ data: { saleId: invoiced.id, kind: 'invoice', invoiceNo: invoiced.orderNumber, companyId: company.id } });
   const lizzys = await sale(lizzy.id, [[speaker, 1, 300]]);
+  // Exchanges: each a delivered, paid speaker from the main store.
+  const replaceMe = await sale(anna.id, [[speaker, 1, 300]], { shippingCost: 50 });
+  const swapUp = await sale(anna.id, [[speaker, 1, 300]], { shippingCost: 50 });
+  const swapDown = await sale(anna.id, [[speaker, 2, 300]], { shippingCost: 50 });
+  const swapAsk = await sale(anna.id, [[speaker, 1, 300]]);
+  const swapNoStock = await sale(anna.id, [[speaker, 1, 300]]);
+  const invoiced2 = await sale(anna.id, [[speaker, 1, 300]]);
+  await prisma.fiscalDocument.create({ data: { saleId: invoiced2.id, kind: 'invoice', invoiceNo: invoiced2.orderNumber, companyId: company.id } });
+  const fromAnna = await sale(anna.id, [[speaker, 1, 300]], { ownStock: true });
+  // Sent out of town by bus, never paid for, and sent back.
+  const outOfTown = await sale(anna.id, [[speaker, 1, 300]], { status: 'Shipped', paid: 0, shippingCost: 120 });
+  const outOfTown2 = await sale(anna.id, [[speaker, 1, 300]], { status: 'Shipped', paid: 0, shippingCost: 120 });
 
   return {
     companyId: company.id, evelynId: evelyn.id, annaId: anna.id, lizzyId: lizzy.id, speakerId: speaker.id, cableId: cable.id,
     twoLinesId: twoLines.id, changedMindId: changedMind.id, oldId: old.id, pendingId: pending.id, onCreditId: onCredit.id,
-    ownStockId: ownStock.id, invoicedId: invoiced.id, lizzysId: lizzys.id,
+    ownStockId: ownStock.id, invoicedId: invoiced.id, lizzysId: lizzys.id, outOfTownId: outOfTown.id, outOfTown2Id: outOfTown2.id,
+    headsetId: headset.id, tripodId: tripod.id, replaceMeId: replaceMe.id, swapUpId: swapUp.id, swapDownId: swapDown.id,
+    swapAskId: swapAsk.id, swapNoStockId: swapNoStock.id, invoiced2Id: invoiced2.id, fromAnnaId: fromAnna.id,
   };
 };
