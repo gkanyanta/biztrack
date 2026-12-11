@@ -6165,7 +6165,7 @@ function ret_view(r) {
     id: r.id, saleId: r.saleId, kind: r.kind, status: r.status, reason: r.reason, reasonLabel: RET_REASONS[r.reason] || r.reason,
     note: r.note, condition: r.condition, value: ret_num(r.value),
     refundAmount: ret_num(r.refundAmount), refundMethod: r.refundMethod, refundReference: r.refundReference,
-    costBearer: r.costBearer, recoveryAmount: ret_num(r.recoveryAmount), recovery: r.recovery ? { ...r.recovery, amount: ret_num(r.recovery.amount) } : null,
+    costBearer: r.costBearer, recoveryAmount: ret_num(r.recoveryAmount), returnFare: ret_num(r.returnFare), recovery: r.recovery ? { ...r.recovery, amount: ret_num(r.recovery.amount) } : null,
     rejectionReason: r.rejectionReason, requestedBy: r.requestedBy, recordedBy: r.recordedBy,
     createdAt: r.createdAt, completedAt: r.completedAt,
     order: r.sale ? { id: r.sale.id, orderNumber: r.sale.orderNumber, customerName: r.sale.customerName, status: r.sale.status, consultant: r.sale.consultant } : undefined,
@@ -6207,16 +6207,18 @@ function ret_terms(body, sale, reason, lines) {
   const full = ret_isFull(sale, lines);
   const ceiling = full ? ret_num(sale.totalPrice) : value;
   if (refundAmount > ceiling + 0.001) return { error: `The refund cannot be more than the ${ceiling.toFixed(2)} the returned goods were sold for` };
+  const returnFare = body.returnFare === undefined || body.returnFare === '' || body.returnFare === null ? 0 : ret_r2(parseFloat(body.returnFare));
+  if (!Number.isFinite(returnFare) || returnFare < 0) return { error: 'The return fare must be zero or more' };
   const costBearer = body.costBearer || RET_DEFAULT_BEARER[reason];
   if (!['business', 'consultant'].includes(costBearer)) return { error: 'Choose who carries the cost: the business or the consultant' };
   let recoveryAmount = 0;
   if (costBearer === 'consultant') {
     if (!sale.consultantId) return { error: 'This order has no consultant to carry the cost' };
-    recoveryAmount = body.recoveryAmount === undefined || body.recoveryAmount === '' ? ret_num(sale.shippingCost) : ret_r2(parseFloat(body.recoveryAmount));
+    recoveryAmount = body.recoveryAmount === undefined || body.recoveryAmount === '' ? ret_r2(ret_num(sale.shippingCost) + returnFare) : ret_r2(parseFloat(body.recoveryAmount));
     if (!Number.isFinite(recoveryAmount) || recoveryAmount < 0) return { error: 'The amount for the consultant must be zero or more' };
   }
   return {
-    condition, refundAmount, value, full, costBearer, recoveryAmount,
+    condition, refundAmount, value, full, costBearer, recoveryAmount, returnFare,
     refundMethod: refundAmount > 0 ? (sanitizeString(String(body.refundMethod || ''), 50) || null) : null,
     refundReference: refundAmount > 0 ? (sanitizeString(String(body.refundReference || ''), 100) || null) : null,
   };
@@ -6391,7 +6393,7 @@ app.post('/api/v1/returns', authenticate, async (req, res) => {
       const { wroteFiscal, recoveryId } = await ret_apply(tx, { sale, lines, terms, reason, user: req.user, companyId });
       const r = await tx.saleReturn.create({ data: {
         ...base, status: 'completed', condition: terms.condition, refundAmount: terms.refundAmount, refundMethod: terms.refundMethod,
-        refundReference: terms.refundReference, costBearer: terms.costBearer, recoveryAmount: terms.recoveryAmount, recoveryId,
+        refundReference: terms.refundReference, costBearer: terms.costBearer, recoveryAmount: terms.recoveryAmount, returnFare: terms.returnFare, recoveryId,
         recordedById: req.user.id, completedAt: new Date(),
       }, include: RET_INCLUDE });
       return { saleReturn: r, wroteFiscal };
@@ -6429,7 +6431,7 @@ app.post('/api/v1/returns/:id/complete', authenticate, async (req, res) => {
       const r = await tx.saleReturn.update({ where: { id: pending.id }, data: {
         status: 'completed', kind: terms.full ? 'full' : 'partial', condition: terms.condition, value: terms.value,
         refundAmount: terms.refundAmount, refundMethod: terms.refundMethod, refundReference: terms.refundReference,
-        costBearer: terms.costBearer, recoveryAmount: terms.recoveryAmount, recoveryId, recordedById: req.user.id, completedAt: new Date(),
+        costBearer: terms.costBearer, recoveryAmount: terms.recoveryAmount, returnFare: terms.returnFare, recoveryId, recordedById: req.user.id, completedAt: new Date(),
       }, include: RET_INCLUDE });
       return { saleReturn: r, wroteFiscal };
     }, { timeout: 20000 });

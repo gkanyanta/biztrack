@@ -52,10 +52,13 @@ module.exports = async function seed(prisma) {
   const invoiced = await sale(anna.id, [[speaker, 2, 300]]);
   await prisma.fiscalDocument.create({ data: { saleId: invoiced.id, kind: 'invoice', invoiceNo: invoiced.orderNumber, companyId: company.id } });
   const lizzys = await sale(lizzy.id, [[speaker, 1, 300]]);
+  // Sent out of town by bus, never paid for, and sent back.
+  const outOfTown = await sale(anna.id, [[speaker, 1, 300]], { status: 'Shipped', paid: 0, shippingCost: 120 });
+  const outOfTown2 = await sale(anna.id, [[speaker, 1, 300]], { status: 'Shipped', paid: 0, shippingCost: 120 });
 
   return {
     companyId: company.id, evelynId: evelyn.id, annaId: anna.id, lizzyId: lizzy.id, speakerId: speaker.id, cableId: cable.id,
     twoLinesId: twoLines.id, changedMindId: changedMind.id, oldId: old.id, pendingId: pending.id, onCreditId: onCredit.id,
-    ownStockId: ownStock.id, invoicedId: invoiced.id, lizzysId: lizzys.id,
+    ownStockId: ownStock.id, invoicedId: invoiced.id, lizzysId: lizzys.id, outOfTownId: outOfTown.id, outOfTown2Id: outOfTown2.id,
   };
 };

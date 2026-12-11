@@ -20,8 +20,10 @@ const n = (v) => parseFloat(v || 0) || 0;
 const input = 'border border-gray-300 rounded-lg px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-rose-400';
 
 // The money side, which only whoever completes a return decides.
-function Terms({ terms, setTerms, reason, maxRefund }) {
+function Terms({ terms, setTerms, reason, maxRefund, deliveryCost }) {
   const set = (k) => (e) => setTerms({ ...terms, [k]: e.target.value });
+  // Left blank, the consultant is charged for getting it there and getting it back.
+  const defaultRecovery = n(deliveryCost) + n(terms.returnFare);
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2">
@@ -38,6 +40,9 @@ function Terms({ terms, setTerms, reason, maxRefund }) {
       {n(terms.refundAmount) > 0 && (
         <input type="text" placeholder="Refund reference (optional)" value={terms.refundReference} onChange={set('refundReference')} className={`${input} w-full`} />
       )}
+      <label className="text-xs text-gray-600 block">Return fare (what it cost to bring it back)
+        <input type="number" min="0" step="0.01" placeholder="0" value={terms.returnFare} onChange={set('returnFare')} className={`${input} w-full mt-1`} />
+      </label>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-xs text-gray-600">Cost carried by
           <select value={terms.costBearer || DEFAULT_BEARER[reason]} onChange={set('costBearer')} className={`${input} w-full mt-1`}>
@@ -47,7 +52,7 @@ function Terms({ terms, setTerms, reason, maxRefund }) {
         </label>
         {(terms.costBearer || DEFAULT_BEARER[reason]) === 'consultant' && (
           <label className="text-xs text-gray-600">Recover from their pay
-            <input type="number" min="0" step="0.01" placeholder="Delivery cost" value={terms.recoveryAmount} onChange={set('recoveryAmount')} className={`${input} w-full mt-1`} />
+            <input type="number" min="0" step="0.01" placeholder={`${formatMoney(defaultRecovery)} (delivery + return fare)`} value={terms.recoveryAmount} onChange={set('recoveryAmount')} className={`${input} w-full mt-1`} />
           </label>
         )}
       </div>
@@ -55,11 +60,12 @@ function Terms({ terms, setTerms, reason, maxRefund }) {
   );
 }
 
-const emptyTerms = { refundAmount: '', refundMethod: '', refundReference: '', costBearer: '', recoveryAmount: '' };
+const emptyTerms = { refundAmount: '', refundMethod: '', refundReference: '', costBearer: '', recoveryAmount: '', returnFare: '' };
 const termsBody = (t) => ({
   refundAmount: n(t.refundAmount), refundMethod: t.refundMethod || null, refundReference: t.refundReference || null,
   ...(t.costBearer && { costBearer: t.costBearer }),
   ...(t.recoveryAmount !== '' && { recoveryAmount: n(t.recoveryAmount) }),
+  ...(t.returnFare !== '' && { returnFare: n(t.returnFare) }),
 });
 
 export default function ReturnPanel({ sale, user, onChanged }) {
@@ -165,6 +171,7 @@ export default function ReturnPanel({ sale, user, onChanged }) {
           {r.status === 'completed' && (
             <div className="text-gray-500">
               {n(r.refundAmount) > 0 ? `Refunded ${formatMoney(r.refundAmount)}${r.refundMethod ? ` by ${r.refundMethod}` : ''}` : 'No refund'}
+              {n(r.returnFare) > 0 ? ` · return fare ${formatMoney(r.returnFare)}` : ''}
               {r.costBearer === 'consultant' && n(r.recoveryAmount) > 0 ? ` · ${formatMoney(r.recoveryAmount)} recovered from the consultant's pay` : ''}
             </div>
           )}
@@ -188,7 +195,7 @@ export default function ReturnPanel({ sale, user, onChanged }) {
           {completing?.id === r.id && (
             <form onSubmit={complete} className="pt-2 space-y-2 border-t border-rose-100">
               <ConditionPicker condition={condition} setCondition={setCondition} />
-              <Terms terms={terms} setTerms={setTerms} reason={r.reason} maxRefund={completingMax} />
+              <Terms terms={terms} setTerms={setTerms} reason={r.reason} maxRefund={completingMax} deliveryCost={sale.shippingCost} />
               <div className="flex gap-2 justify-end">
                 <button type="button" onClick={reset} className="px-3 py-1 border rounded-lg">Cancel</button>
                 <button type="submit" disabled={busy} className="px-3 py-1 bg-rose-600 text-white rounded-lg disabled:opacity-50">{busy ? 'Saving...' : 'Complete return'}</button>
@@ -222,7 +229,7 @@ export default function ReturnPanel({ sale, user, onChanged }) {
           <input type="text" placeholder={reason === 'other' ? 'What happened? *' : 'Note (optional)'} required={reason === 'other'}
             value={note} onChange={e => setNote(e.target.value)} className={`${input} w-full`} />
           <ConditionPicker condition={condition} setCondition={setCondition} />
-          {decides && <Terms terms={terms} setTerms={setTerms} reason={reason} maxRefund={maxRefund} />}
+          {decides && <Terms terms={terms} setTerms={setTerms} reason={reason} maxRefund={maxRefund} deliveryCost={sale.shippingCost} />}
           {!office && (
             <p className="text-xs text-gray-500">
               {supervisor ? 'More than 14 days after delivery, this goes to the office to complete.' : 'The office or the sales supervisor confirms it, and settles any refund.'}

@@ -75,6 +75,18 @@ module.exports = {
     const ownSale = await prisma.sale.findUnique({ where: { id: seed.ownStockId } });
     eq('no refund given: the money stays as paid', [parseFloat(ownSale.amountPaid), ownSale.paymentStatus], [300, 'Paid']);
 
+    section('unpaid parcel sent out of town comes back: the consultant carries both fares');
+    const [ot] = await itemsOf(seed.outOfTownId);
+    eq('a negative return fare is refused', (await boss('POST', '/returns', { saleId: seed.outOfTownId, reason: 'failed_delivery', condition: 'sellable', returnFare: -5, items: [{ saleItemId: ot.id, qty: 1 }] })).status, 400);
+    const back = await boss('POST', '/returns', { saleId: seed.outOfTownId, reason: 'failed_delivery', condition: 'sellable', returnFare: 80, items: [{ saleItemId: ot.id, qty: 1 }] });
+    eq('the recovery is the delivery cost plus the return fare', [back.status, back.body.kind, back.body.returnFare, back.body.recoveryAmount], [201, 'full', 80, 200]);
+    const backRec = await prisma.payAdjustment.findUnique({ where: { id: back.body.recovery.id } });
+    eq('and that is what comes off Anna\'s pay', [parseFloat(backRec.amount), backRec.consultantId], [200, seed.annaId]);
+    eq('nothing was paid, so nothing is refunded or owed', [back.body.refundAmount, (await prisma.sale.findUnique({ where: { id: seed.outOfTownId } })).status], [0, 'Cancelled']);
+    const [ot2] = await itemsOf(seed.outOfTown2Id);
+    const typed = await boss('POST', '/returns', { saleId: seed.outOfTown2Id, reason: 'failed_delivery', condition: 'sellable', returnFare: 80, recoveryAmount: 50, items: [{ saleItemId: ot2.id, qty: 1 }] });
+    eq('an amount typed in still wins, and the fare is kept on the return', [typed.body.recoveryAmount, typed.body.returnFare], [50, 80]);
+
     section('more than 14 days after delivery the supervisor asks the office');
     const [o] = await itemsOf(seed.oldId);
     const late = await evelyn('POST', '/returns', { saleId: seed.oldId, reason: 'faulty', condition: 'sellable', items: [{ saleItemId: o.id, qty: 1 }] });

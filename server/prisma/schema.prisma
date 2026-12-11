@@ -1108,6 +1108,9 @@ model SaleReturn {
   // business | consultant
   costBearer      String           @default("business")
   recoveryAmount  Decimal          @default(0) @db.Decimal(10, 2)
+  // What it cost the business to bring the goods back (e.g. the bus fare from out of town).
+  // Part of the default recovery when the consultant carries the cost.
+  returnFare      Decimal          @default(0) @db.Decimal(10, 2)
   recoveryId      String?          @unique
   recovery        PayAdjustment?   @relation(fields: [recoveryId], references: [id], onDelete: SetNull)
   rejectionReason String?
